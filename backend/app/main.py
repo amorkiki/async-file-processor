@@ -1,10 +1,9 @@
-# 入口mian.py：FastAPI() 实例 + 挂路由
 from sqlmodel import SQLModel
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import SQLAlchemyError
 from contextlib import asynccontextmanager
 from app.routers import tasks
 from app.models import ErrorOut
@@ -12,9 +11,9 @@ from app.core.db import engine
 from app.core.engine import start_engine, stop_engine
 from app.plugins.registry import get_registry
 from app.core.config import WORKER_COUNT
+from app.core.sqlstate import sqlstate_of, disposition, message_for
 
 
-# 两个时机的钩子：启动时（yield 前）把 worker 放后台，关闭时（yield 后）取消 worker.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 1. 建表
@@ -86,18 +85,29 @@ async def validation_handler(
     return error_response(422, "请求参数校验失败")
 
 
-@app.exception_handler(IntegrityError)
-async def integrity_err_handler(request: Request, exc: IntegrityError) -> JSONResponse:
-    error_msg = str(exc.orig) if exc.orig else str(exc)
-    if "NOT NULL" in error_msg:
-        message = "缺少必填字段"
-    elif "CHECK constraint" in error_msg:
-        message = "字段值不合法（枚举范围外）"
-    elif "UNIQUE constraint" in error_msg or "PRIMARY KEY" in error_msg:
-        message = "主键或唯一键冲突"
-    else:
-        message = f"数据完整性错误: {error_msg}"
-    return error_response(400, message)
+@app.exception_handler(SQLAlchemyError)
+async def db_err_handler(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+    """所有数据库异常的唯一入口 —— 按 SQLSTATE 分派，不匹配文本。
+
+    ⚠️ 不再注册 IntegrityError / DataError 等子类。
+    Starlette 按 type(exc).__mro__ 查处理器，先匹配到的赢（与注册顺序无关）；
+    子类排在 SQLAlchemyError 前面，会遮蔽这里 —— 结果正好是
+    23502 / 23505 / 23514 / 22P02 这几条又走回文本匹配。
+    """
+
+    state = sqlstate_of(exc)
+    raw = str(getattr(exc, "orig", exc))
+
+    if state is None:
+        # 没到数据库：PendingRollbackError 这类客户端会话错误
+        return error_response(500, "服务器内部错误（数据库不可用或会话状态异常）")
+
+    if disposition(state) == "bad_value":
+        return error_response(400, message_for(state, raw))
+    if disposition(state) == "must_rollback":
+        return error_response(409, message_for(state, raw))
+    # 40001 / 40P01 现在没有可达路径，先留着位置
+    return error_response(500, "数据库错误")
 
 
 @app.exception_handler(Exception)

@@ -3,12 +3,20 @@ import os
 from sqlmodel import create_engine
 from app.models import Task
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.engine import make_url
 
 # 1. 创建数据库引擎
-# echo=True 会在终端打印所有执行的 SQL 语句，方便开发调试
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///app.db")
+url = make_url(DATABASE_URL)
+connect_args = {}
+if url.get_backend_name() == "sqlite":
+    connect_args["check_same_thread"] = False
+
 engine = create_engine(
-    DATABASE_URL, echo=True, connect_args={"check_same_thread": False}
+    DATABASE_URL,
+    echo=False,
+    connect_args=connect_args,
+    pool_pre_ping=True,
 )
 
 
@@ -25,5 +33,8 @@ def get_session():
     db = SessionLocal()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
