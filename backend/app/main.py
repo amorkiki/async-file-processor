@@ -1,4 +1,3 @@
-from sqlmodel import SQLModel
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -7,7 +6,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from contextlib import asynccontextmanager
 from app.routers import tasks
 from app.models import ErrorOut
-from app.core.db import engine
 from app.core.engine import start_engine, stop_engine
 from app.plugins.registry import get_registry
 from app.core.config import WORKER_COUNT
@@ -16,9 +14,7 @@ from app.core.sqlstate import sqlstate_of, disposition, message_for
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 1. 建表
-    SQLModel.metadata.create_all(engine)
-    print("✅ 数据库就绪")
+    # 1. 建表已交给 Alembic：alembic upgrade head
 
     # 2. 注册业务执行器
     get_registry()
