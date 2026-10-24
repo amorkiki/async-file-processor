@@ -1,63 +1,33 @@
 # test_data_layer.py
 import pytest
-import os
 from datetime import datetime
 from fastapi.testclient import TestClient
-from sqlmodel import SQLModel, create_engine, Session
-from sqlalchemy.exc import IntegrityError
+from sqlmodel import create_engine, Session
+from sqlalchemy.exc import DataError
 from app.models import Task
 from app.main import app
-from app.core.db import get_session, engine as prod_engine
+from app.core.db import get_session
+from app.core.sqlstate import sqlstate_of
 
 
-# 1. 定义一个测试用的 Engine 和 Session
-@pytest.fixture(scope="function")
-def test_engine():
-    # ① 使用独立的物理文件（放在 tests/ 目录下，不污染根目录）
-    test_db_path = "tests/test_app.db"
-    if os.path.exists(test_db_path):
-        os.remove(test_db_path)
+# 1. 覆盖 get_session 依赖（让测试用的路由指向测试库）
+@pytest.fixture
+def client(test_engine, monkeypatch):
+    monkeypatch.setattr("app.routers.tasks.submit_task_to_queue", lambda task: None)
 
-    test_engine = create_engine(
-        f"sqlite:///{test_db_path}",
-        echo=True,
-        connect_args={"check_same_thread": False},
-    )
-    # ② 建表（相当于 lifespan 里的 create_all，但由测试控制）
-    SQLModel.metadata.create_all(test_engine)
-
-    yield test_engine  # 把 engine 交给测试函数
-
-    # ③ 清理：关闭连接 + 删除文件
-    test_engine.dispose()
-    if os.path.exists(test_db_path):
-        os.remove(test_db_path)
-
-
-# 2. 覆盖 get_session 依赖（让测试用的路由指向测试库）
-@pytest.fixture(scope="function")
-def client(test_engine):
     def override_get_session():
         with Session(test_engine) as session:
             yield session
 
     app.dependency_overrides[get_session] = override_get_session
-
-    client = TestClient(app)
-    yield client
-
-    # 清理覆盖（避免影响其他测试文件）
+    yield TestClient(app)
     app.dependency_overrides.clear()
 
 
-# 3. 重启Engine
+# 2. 重启Engine
 def restart_engine_and_get_client(old_engine):
     old_engine.dispose()
-    new_engine = create_engine(
-        old_engine.url,
-        echo=True,
-        connect_args={"check_same_thread": False},
-    )
+    new_engine = create_engine(old_engine.url)
 
     def override_get_session():
         with Session(new_engine) as session:
@@ -87,22 +57,36 @@ def test_create_and_retrieve(client, test_engine):
         app.dependency_overrides.clear()
 
 
-# 不能用 client（TestClient）（因为 Pydantic 会在路由层拦截，不会触发数据库约束）。
-# 必须直接操作 Session（通过 test_engine fixture）
-def test_check_constraint(test_engine):
+# 未提交的写入，别的会话看不见
+def test_uncommitted_is_invisible_to_other_session(test_engine):
     with Session(test_engine) as db:
-        task_invalid_type = Task(type="invalid", params={})
-        db.add(task_invalid_type)
-        with pytest.raises(IntegrityError) as exc_info:
-            db.commit()
-        assert "CHECK constraint" in str(exc_info)
+        task = Task(type="download", params={})
+        db.add(task)
+        db.flush()
+        task_id = task.id
 
+        with Session(test_engine) as other:
+            assert other.get(Task, task_id) is None
+
+        db.rollback()
+
+
+# 非法枚举值：PG 会在【类型层】就拒，走不到 CheckConstraint
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"type": "invalid"},
+        {"type": "download", "status": "invalid_status"},
+    ],
+    ids=["bad_type", "bad_status"],
+)
+def test_enum_rejects_invalid_label(test_engine, payload):
     with Session(test_engine) as db:
-        task_invalid_status = Task(type="download", params={}, status="invalid_status")
-        db.add(task_invalid_status)
-        with pytest.raises(IntegrityError) as exc_info:
+        db.add(Task(params={}, **payload))
+        with pytest.raises(DataError) as exc_info:
             db.commit()
-        assert "CHECK constraint" in str(exc_info)
+
+    assert sqlstate_of(exc_info.value) == "22P02"
 
 
 # 插入 20 条数据（10 done / 10 pending）→

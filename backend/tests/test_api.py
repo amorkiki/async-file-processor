@@ -2,7 +2,6 @@ import uuid
 import pytest
 import asyncio
 from httpx2 import AsyncClient, ASGITransport
-from sqlmodel import SQLModel, select
 from app.main import app
 from app.core.db import engine, SessionLocal
 from app.core.engine import start_engine, stop_engine
@@ -10,29 +9,15 @@ from app.models import Task, TaskStatus
 
 
 @pytest.fixture(autouse=True)
-async def clean_database():
-    SQLModel.metadata.create_all(engine)
+async def running_engine():
+    """只负责引擎起停。建表由 conftest 的 alembic upgrade head 负责，
+    清场由 conftest 的 TRUNCATE 负责 —— 这里不再碰 schema。"""
 
-    # 清空 Task 表
-    with SessionLocal() as db:
-        tasks = db.execute(select(Task)).scalars().all()
-        for task in tasks:
-            db.delete(task)
-        db.commit()
-
-    # 启动引擎（让 Worker 在测试期间运行）
     await start_engine(worker_count=2)
 
     yield
 
     await stop_engine()
-
-    # 测试结束后再次清空
-    with SessionLocal() as db:
-        tasks = db.execute(select(Task)).scalars().all()
-        for task in tasks:
-            db.delete(task)
-        db.commit()
 
 
 @pytest.mark.asyncio

@@ -85,10 +85,7 @@ async def validation_handler(
 async def db_err_handler(request: Request, exc: SQLAlchemyError) -> JSONResponse:
     """所有数据库异常的唯一入口 —— 按 SQLSTATE 分派，不匹配文本。
 
-    ⚠️ 不再注册 IntegrityError / DataError 等子类。
-    Starlette 按 type(exc).__mro__ 查处理器，先匹配到的赢（与注册顺序无关）；
-    子类排在 SQLAlchemyError 前面，会遮蔽这里 —— 结果正好是
-    23502 / 23505 / 23514 / 22P02 这几条又走回文本匹配。
+    ⚠️ 不再注册 IntegrityError / DataError 等子类，会遮蔽这里
     """
 
     state = sqlstate_of(exc)

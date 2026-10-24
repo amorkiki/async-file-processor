@@ -2,10 +2,46 @@
 from typing import Optional
 from pydantic import BaseModel
 from sqlmodel import SQLModel, Field, JSON
-from sqlalchemy import Index, CheckConstraint, text
+import sqlalchemy as sa
 from uuid import uuid4
 from enum import Enum
-from datetime import datetime
+from datetime import datetime, timezone
+
+
+class Tenant(SQLModel, table=True):
+    id: str = Field(
+        default_factory=lambda: str(uuid4()), primary_key=True, nullable=False
+    )
+    name: str = Field(max_length=100, nullable=False)
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        sa_type=sa.DateTime(timezone=True),
+        nullable=False,
+    )
+
+
+class User(SQLModel, table=True):
+    __tablename__ = "users"
+    __table_args__ = (
+        sa.CheckConstraint("role IN ('admin','member')", name="ck_user_role_valid"),
+    )
+    id: str = Field(
+        default_factory=lambda: str(uuid4()), primary_key=True, nullable=False
+    )
+    email: str = Field(max_length=255, nullable=False, unique=True)
+    password_hash: str = Field(max_length=255, nullable=False)
+    tenant_id: str = Field(foreign_key="tenant.id", nullable=False, index=True)
+    role: str = Field(default="member", max_length=20, nullable=False)
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        sa_type=sa.DateTime(timezone=True),
+        nullable=False,
+    )
+    updated_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        sa_type=sa.DateTime(timezone=True),
+        nullable=False,
+    )
 
 
 class TaskType(str, Enum):
@@ -27,12 +63,12 @@ type_values = [f"'{item.value}'" for item in TaskType]
 
 class Task(SQLModel, table=True):
     __table_args__ = (
-        Index("ix_task_status_created", "status", text("created_at DESC")),
-        CheckConstraint(
+        sa.Index("ix_task_status_created", "status", sa.text("created_at DESC")),
+        sa.CheckConstraint(
             f"status IN ({','.join(status_values)})",
             name="ck_status_valid",
         ),
-        CheckConstraint(
+        sa.CheckConstraint(
             f"type IN ({','.join(type_values)})",
             name="ck_type_valid",
         ),
@@ -47,10 +83,14 @@ class Task(SQLModel, table=True):
     progress: int = Field(default=0, nullable=False)
     message: str | None = None
     result_path: str | None = None
-    created_at: datetime = Field(default_factory=datetime.now, nullable=False)
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        sa_type=sa.DateTime(timezone=True),
+        nullable=False,
+    )
     updated_at: datetime = Field(
-        default_factory=datetime.now,
-        sa_column_kwargs={"onupdate": datetime.now},
+        default_factory=lambda: datetime.now(timezone.utc),
+        sa_type=sa.DateTime(timezone=True),
         nullable=False,
     )
 
