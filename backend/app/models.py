@@ -1,6 +1,6 @@
 # models.py
 from typing import Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr
 from sqlmodel import SQLModel, Field, JSON
 import sqlalchemy as sa
 from uuid import uuid4
@@ -42,6 +42,26 @@ class User(SQLModel, table=True):
         sa_type=sa.DateTime(timezone=True),
         nullable=False,
     )
+
+
+class RegisterIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=72)
+    tenant_id: str
+
+
+class RegisterOut(BaseModel):
+    id: str
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1)
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
 
 
 class TaskType(str, Enum):

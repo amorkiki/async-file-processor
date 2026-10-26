@@ -38,3 +38,14 @@ def _read_int_env(
 
 # Worker 协程数量
 WORKER_COUNT = _read_int_env("WORKER_COUNT", default=3)
+
+
+# JWT SECRET
+JWT_SECRET = os.getenv("JWT_SECRET")
+if not JWT_SECRET:
+    raise RuntimeError("JWT_SECRET 未设置：在 .env 里加一行，并确认 compose 已注入")
+
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRE_MINUTES = _read_int_env(
+    "JWT_EXPIRE_MINUTES", default=30, min_value=1, max_value=1440
+)

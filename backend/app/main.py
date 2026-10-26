@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from contextlib import asynccontextmanager
-from app.routers import tasks
+from app.routers import tasks, auth
 from app.models import ErrorOut
 from app.core.engine import start_engine, stop_engine
 from app.plugins.registry import get_registry
@@ -53,6 +53,7 @@ app.add_middleware(
 
 # ------------------- 挂载路由 -------------------
 app.include_router(tasks.router)
+app.include_router(auth.router)
 
 
 # ------------------- 根路径（健康检查） -------------------

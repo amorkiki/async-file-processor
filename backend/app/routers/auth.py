@@ -1,0 +1,80 @@
+# auth.py
+import bcrypt
+import jwt
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, select
+from datetime import datetime, timezone, timedelta
+from app.core.config import JWT_SECRET, JWT_ALGORITHM, JWT_EXPIRE_MINUTES
+from app.models import Tenant, User, ErrorOut, RegisterIn, LoginIn, TokenOut
+from app.core.db import get_session
+from app.core.security import validate_password_strength
+from app.core.sqlstate import sqlstate_of
+
+DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=12)).decode()
+
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.post(
+    "/register",
+    status_code=201,
+    summary="注册",
+    description="新用户输入email+password+tenant_id进行注册",
+    responses={
+        422: {"model": ErrorOut, "description": ""},
+        409: {"model": ErrorOut, "description": "该邮箱已注册，请直接登录或找回密码"},
+        404: {"model": ErrorOut, "description": "tenant_id 不存在"},
+    },
+)
+async def register_in(payload: RegisterIn, db: Session = Depends(get_session)):
+    msg = validate_password_strength(payload.password)
+    if msg:
+        raise HTTPException(status_code=422, detail=msg)
+
+    if not db.get(Tenant, payload.tenant_id):
+        raise HTTPException(status_code=404, detail="tenant_id 不存在")
+
+    exsisting = db.execute(select(User).where(User.email == payload.email)).first()
+    if exsisting:
+        raise HTTPException(status_code=409, detail="该邮箱已注册")
+
+    hash = bcrypt.hashpw(payload.password.encode(), bcrypt.gensalt(rounds=12)).decode()
+    user = User(email=payload.email, password_hash=hash, tenant_id=payload.tenant_id)
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        if sqlstate_of(e) == "23505":
+            raise HTTPException(409, "该邮箱已注册")
+        raise
+    db.refresh(user)
+    return {"id": user.id}
+
+
+@router.post(
+    "/login",
+    status_code=200,
+    summary="登录",
+    description="用户输入email+password登录",
+    responses={
+        401: {"model": ErrorOut, "description": "邮箱或密码错误"},
+    },
+)
+async def login(payload: LoginIn, db: Session = Depends(get_session)):
+    user = db.execute(select(User).where(User.email == payload.email)).scalars().first()
+    if not user:
+        bcrypt.checkpw(payload.password.encode(), DUMMY_HASH.encode())
+        raise HTTPException(401, "邮箱或密码错误")
+    if not bcrypt.checkpw(payload.password.encode(), user.password_hash.encode()):
+        raise HTTPException(401, "邮箱或密码错误")
+    payload_claims = {
+        "sub": user.id,
+        "tenant_id": user.tenant_id,
+        "role": user.role,
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=JWT_EXPIRE_MINUTES),
+    }
+    token = jwt.encode(payload_claims, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    return TokenOut(access_token=token)
