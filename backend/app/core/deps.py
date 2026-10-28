@@ -24,3 +24,12 @@ def get_current_user(
     return CurrentUser(
         sub=payload["sub"], tenant_id=payload["tenant_id"], role=payload["role"]
     )
+
+
+def require_role(required: str):
+    def checker(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        if user.role != required:
+            raise HTTPException(status_code=403, detail="需要管理员权限")
+        return user
+
+    return checker

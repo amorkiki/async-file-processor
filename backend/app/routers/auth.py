@@ -66,13 +66,14 @@ async def register_in(payload: RegisterIn, db: Session = Depends(get_session)):
 @router.post(
     "/login",
     status_code=200,
+    response_model=TokenOut,
     summary="登录",
     description="用户输入email+password登录",
     responses={
         401: {"model": ErrorOut, "description": "邮箱或密码错误"},
     },
 )
-async def login(payload: LoginIn, db: Session = Depends(get_session)):
+async def login(payload: LoginIn, db: Session = Depends(get_session)) -> TokenOut:
     user = db.execute(select(User).where(User.email == payload.email)).scalars().first()
     if not user:
         bcrypt.checkpw(payload.password.encode(), DUMMY_HASH.encode())
@@ -89,6 +90,12 @@ async def login(payload: LoginIn, db: Session = Depends(get_session)):
     return TokenOut(access_token=token)
 
 
-@router.get("/me")
-async def me(user: CurrentUser = Depends(get_current_user)):
+@router.get(
+    "/me",
+    status_code=200,
+    response_model=CurrentUser,
+    summary="我的",
+    description="查看当前用户",
+)
+async def me(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
     return user

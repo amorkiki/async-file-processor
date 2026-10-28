@@ -10,8 +10,10 @@ from app.models import (
     TaskOut,
     TaskStatus,
     ErrorOut,
+    CurrentUser,
 )
 from app.core.db import get_session
+from app.core.deps import get_current_user
 from app.core.engine import submit_task_to_queue
 from app.core.config import UPLOAD_DIR
 from fastapi_async_lib.engine.state_machine import (
@@ -29,10 +31,19 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
     description="提交一个异步任务（download 或 process）。任务进入队列后由后台 worker 执行，立即返回 task_id（202），不等待执行完成。",
     responses={422: {"model": ErrorOut, "description": "参数校验失败（非法 type 等）"}},
 )
-async def submit_task(payload: TaskCreate, db: Session = Depends(get_session)):
+async def submit_task(
+    payload: TaskCreate,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
     # 1. 创建 Task 对象
     source_name = payload.params.get("source_name")
-    task = Task(type=payload.type, params=payload.params, source_name=source_name)
+    task = Task(
+        type=payload.type,
+        params=payload.params,
+        source_name=source_name,
+        tenant_id=user.tenant_id,
+    )
     # 2. 持久化到数据库
     db.add(task)
     db.commit()
@@ -50,8 +61,20 @@ async def submit_task(payload: TaskCreate, db: Session = Depends(get_session)):
     description="按 task_id 查询任务的状态、进度与消息。任务完成后可去 output/ 目录查看产出文件。",
     responses={404: {"model": ErrorOut, "description": "任务不存在"}},
 )
-async def get_task(task_id: UUID, db: Session = Depends(get_session)) -> TaskOut:
-    task = db.get(Task, str(task_id))
+async def get_task(
+    task_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_session),
+) -> TaskOut:
+    task = (
+        db.execute(
+            select(Task).where(
+                Task.id == str(task_id), Task.tenant_id == user.tenant_id
+            )
+        )
+        .scalars()
+        .first()
+    )
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     return task
@@ -68,20 +91,29 @@ async def list_tasks(
     status: TaskStatus | None = None,
     page: int = 1,
     size: int = 20,
+    user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_session),
 ) -> TaskListResponse:
     if page < 1 or size < 1:
         raise HTTPException(status_code=400, detail="page 和 size 必须 >= 1")
 
     # 构建基础查询，默认降序
-    stmt = select(Task).order_by(Task.created_at.desc())
+    stmt = (
+        select(Task)
+        .where(Task.tenant_id == user.tenant_id)
+        .order_by(Task.created_at.desc())
+    )
     # 构建count查询
-    count_stmt = select(func.count()).select_from(Task)
+    count_stmt = (
+        select(func.count()).select_from(Task).where(Task.tenant_id == user.tenant_id)
+    )
 
     # 根据status动态过滤
     if status is not None:
-        stmt = stmt.where(Task.status == status)
-        count_stmt = count_stmt.where(Task.status == status)
+        stmt = stmt.where(Task.status == status, Task.tenant_id == user.tenant_id)
+        count_stmt = count_stmt.where(
+            Task.status == status, Task.tenant_id == user.tenant_id
+        )
 
     # 分页
     stmt = stmt.offset((page - 1) * size).limit(size)
@@ -115,8 +147,21 @@ async def list_tasks(
         },
     },
 )
-async def delete_task(task_id: UUID, db: Session = Depends(get_session)) -> dict:
-    task = db.get(Task, str(task_id))
+async def delete_task(
+    task_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_session),
+) -> dict:
+    task = (
+        db.execute(
+            select(Task).where(
+                Task.id == str(task_id),
+                Task.tenant_id == user.tenant_id,
+            )
+        )
+        .scalars()
+        .first()
+    )
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
 
@@ -142,7 +187,10 @@ async def delete_task(task_id: UUID, db: Session = Depends(get_session)) -> dict
     summary="上传文件",
     description="上传一个文件到服务器，返回服务器上的绝对路径。前端拿到路径后，再提交任务时使用该路径。",
 )
-async def upload_file(file: UploadFile = File(...)):
+async def upload_file(
+    file: UploadFile = File(...),
+    user: CurrentUser = Depends(get_current_user),
+):
     # 1. 生成唯一文件名，避免冲突
     ext = file.filename.split(".")[-1] if "." in file.filename else "file"
     unique_name = f"{uuid4()}.{ext}"

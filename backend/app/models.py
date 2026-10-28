@@ -119,6 +119,7 @@ class Task(SQLModel, table=True):
         sa_type=sa.DateTime(timezone=True),
         nullable=False,
     )
+    tenant_id: str = Field(foreign_key="tenant.id", nullable=False, index=True)
 
 
 class TaskCreate(BaseModel):
@@ -136,8 +137,20 @@ class TaskOut(BaseModel):
     created_at: datetime
 
 
+class AdminTaskOut(TaskOut):
+    tenant_id: str
+
+
 class TaskListResponse(BaseModel):
     items: list[TaskOut]
+    total: int
+    page: int
+    size: int
+    pages: int
+
+
+class AdminTaskListResponse(BaseModel):
+    items: list[AdminTaskOut]
     total: int
     page: int
     size: int
