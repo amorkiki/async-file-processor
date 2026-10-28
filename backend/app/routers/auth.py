@@ -6,10 +6,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 from datetime import datetime, timezone, timedelta
 from app.core.config import JWT_SECRET, JWT_ALGORITHM, JWT_EXPIRE_MINUTES
-from app.models import Tenant, User, ErrorOut, RegisterIn, LoginIn, TokenOut
+from app.models import (
+    Tenant,
+    User,
+    ErrorOut,
+    RegisterIn,
+    LoginIn,
+    TokenOut,
+    CurrentUser,
+)
 from app.core.db import get_session
 from app.core.security import validate_password_strength
 from app.core.sqlstate import sqlstate_of
+from app.core.deps import get_current_user
 
 DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=12)).decode()
 
@@ -78,3 +87,8 @@ async def login(payload: LoginIn, db: Session = Depends(get_session)):
     }
     token = jwt.encode(payload_claims, JWT_SECRET, algorithm=JWT_ALGORITHM)
     return TokenOut(access_token=token)
+
+
+@router.get("/me")
+async def me(user: CurrentUser = Depends(get_current_user)):
+    return user

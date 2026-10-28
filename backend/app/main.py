@@ -63,16 +63,19 @@ async def root():
 
 
 # ------------------- 全局异常处理 -------------------
-def error_response(status_code: int, message: str) -> JSONResponse:
+def error_response(
+    status_code: int, message: str, headers: dict[str, str] | None = None
+) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
         content=ErrorOut(code=status_code, message=message).model_dump(),
+        headers=headers,
     )
 
 
 @app.exception_handler(HTTPException)
 async def http_exc_handler(request: Request, exc: HTTPException) -> JSONResponse:
-    return error_response(exc.status_code, str(exc.detail))
+    return error_response(exc.status_code, str(exc.detail), headers=exc.headers)
 
 
 @app.exception_handler(RequestValidationError)

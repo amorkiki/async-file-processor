@@ -64,6 +64,12 @@ class TokenOut(BaseModel):
     token_type: str = "bearer"
 
 
+class CurrentUser(BaseModel):
+    sub: str
+    tenant_id: str
+    role: str
+
+
 class TaskType(str, Enum):
     download = "download"
     process = "process"
