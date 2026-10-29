@@ -4,14 +4,14 @@ from sqlalchemy import engine_from_config
 from sqlalchemy import pool
 from sqlmodel import SQLModel
 from app.models import Task, Tenant, User  # noqa: F401  ← 触发注册，删了就是空迁移
-from app.core.db import DATABASE_URL  # ← 复用 db.py 读环境变量的方式
+from app.core.config import ADMIN_DATABASE_URL  # ← 复用 db.py 读环境变量的方式
 
 from alembic import context
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
-config.set_main_option("sqlalchemy.url", DATABASE_URL)
+config.set_main_option("sqlalchemy.url", ADMIN_DATABASE_URL)
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

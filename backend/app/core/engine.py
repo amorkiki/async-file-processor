@@ -37,6 +37,8 @@ def create_worker_pool(worker_count: int = 3) -> WorkerPool:
         else:
             raw_task = task
 
+        db.info["tenant_id"] = raw_task.tenant_id
+
         runner = get_runner(raw_task.type)
         if not runner:
             raise ValueError(f"未注册的执行器: {raw_task.type}")

@@ -8,7 +8,7 @@ from app.models import (
     TaskStatus,
     ErrorOut,
 )
-from app.core.db import get_session
+from app.core.db import get_admin_session
 from app.core.deps import require_role
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -27,7 +27,7 @@ def list_all_tasks(
     tenant_id: str | None = None,
     page: int = 1,
     size: int = 20,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_admin_session),
 ) -> AdminTaskListResponse:
     if page < 1 or size < 1:
         raise HTTPException(status_code=400, detail="page 和 size 必须 >= 1")
