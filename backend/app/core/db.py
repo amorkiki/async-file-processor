@@ -1,9 +1,7 @@
 # db.py
-import os
 from sqlmodel import create_engine
 from sqlalchemy import event, text
 from sqlalchemy.orm import sessionmaker, Session
-from sqlalchemy.engine import make_url
 from app.core.config import DATABASE_URL, ADMIN_DATABASE_URL
 
 
@@ -35,14 +33,9 @@ def get_admin_session():
 
 
 # =========================== 数据库引擎 ===========================
-connect_args = {}
-if make_url(DATABASE_URL).get_backend_name() == "sqlite":
-    connect_args["check_same_thread"] = False
-
 engine = create_engine(
     DATABASE_URL,
     echo=False,
-    connect_args=connect_args,
     pool_pre_ping=True,
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

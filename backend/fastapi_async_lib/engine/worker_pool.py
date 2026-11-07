@@ -1,14 +1,18 @@
 import asyncio
+import logging
 from typing import List, Callable, Optional
 from sqlalchemy.orm import Session
 from .worker import Worker, TaskRunner
-from .queue_manager import QueueManager
+from .queue_backend import QueueBackend
+
+logger = logging.getLogger(__name__)
 
 
 class WorkerPool:
+
     def __init__(
         self,
-        queue_manager: QueueManager,
+        queue_manager: QueueBackend,
         session_factory: Callable[[], Session],
         task_runner: TaskRunner,
         worker_count: int = 3,
@@ -35,7 +39,9 @@ class WorkerPool:
                 adapter_factory=self.adapter_factory,
             )
             self._worker_instances.append(worker)
-            self._workers.append(asyncio.create_task(worker.run()))
+            task = asyncio.create_task(worker.run())
+            task.add_done_callback(self._on_worker_done)
+            self._workers.append(task)
         print(f"✅ {self.worker_count} 个 Worker 已启动")
 
     async def stop(self) -> None:
@@ -65,3 +71,11 @@ class WorkerPool:
         # 4. 清空列表
         self._workers.clear()
         self._worker_instances.clear()
+
+    def _on_worker_done(self, task: asyncio.Task) -> None:
+        if task.cancelled():
+            logger.warning("Worker 被取消")
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error("worker 异常退出", exc_info=exc)

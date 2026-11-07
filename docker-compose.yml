@@ -1,7 +1,17 @@
+x-app-env: &app-env
+  - DATABASE_URL=postgresql+psycopg://app_client:app_client_dev_pw@db:5432/${POSTGRES_DB}
+  - ADMIN_DATABASE_URL=postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+  - REDIS_URL=redis://redis:6379/0
+  - QUEUE_BACKEND=${QUEUE_BACKEND}
+  - JWT_SECRET=${JWT_SECRET}
+  - WORKER_COUNT=3
+
 services:
   db:
     image: postgres:16
     container_name: async-processor-db
+    ports:
+      - "5432:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -26,16 +36,27 @@ services:
       - ./data:/app/data
       - ./backend:/app
       - /app/.venv
-    environment:
-      # - DATABASE_URL=sqlite:///data/app.db
-      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-      - WORKER_COUNT=3
-      - JWT_SECRET=${JWT_SECRET}
-      - DATABASE_URL=postgresql+psycopg://app_client:app_client_dev_pw@db:5432/${POSTGRES_DB}
-      - ADMIN_DATABASE_URL=postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    environment: *app-env
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build: ./backend
+    command: uv run python -m app.worker_main
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data
+      - ./backend:/app
+      - /app/.venv
     restart: unless-stopped
 
   frontend:
@@ -50,6 +71,16 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: async-processor-redis
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
 volumes:
   pgdata:

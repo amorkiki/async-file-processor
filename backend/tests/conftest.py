@@ -5,22 +5,23 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-# ── 1. 必须在 import app.* 之前改环境变量 ──────────────────────────────────
-_dev_url_raw = os.environ.get("DATABASE_URL")
-if not _dev_url_raw:
-    raise RuntimeError(
-        "DATABASE_URL 没设置。这些测试必须跑在 PostgreSQL 上：\n"
-        "  docker compose exec backend uv run pytest tests/ -v"
-    )
+# ────────── 1. 必须在 import app.* 之前改环境变量 ──────────────────────────────────
+_ADMIN_URL_RAW = os.environ["ADMIN_DATABASE_URL"]  # appuser @ appdb，保持不变
+_APP_URL_RAW = os.environ["DATABASE_URL"]  # app_client @ appdb
 
-_dev_url = make_url(_dev_url_raw)
-TEST_DB = f"{_dev_url.database}_test"
-TEST_URL = _dev_url.set(database=TEST_DB).render_as_string(hide_password=False)
+TEST_DB = f"{make_url(_APP_URL_RAW).database}_test"  # appdb_test
+_TEST_APP_URL = (
+    make_url(_APP_URL_RAW).set(database=TEST_DB).render_as_string(hide_password=False)
+)
 
-if not make_url(TEST_URL).database.endswith("_test"):
+if not make_url(_TEST_APP_URL).database.endswith("_test"):
     raise RuntimeError(f"测试库名必须以 _test 结尾，实际是 {TEST_DB!r}")
 
-os.environ["DATABASE_URL"] = TEST_URL
+# 两个环境变量都指向测试库（app_client）：
+os.environ["DATABASE_URL"] = _TEST_APP_URL  # 应用
+os.environ["ADMIN_DATABASE_URL"] = _TEST_APP_URL  # alembic（env.py 读它）
+
+TEST_URL = _TEST_APP_URL
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -28,10 +29,12 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 # ── 2. 会话级：重建测试库 + 跑迁移 ────────────────────────────────────────
 @pytest.fixture(scope="session", autouse=True)
 def _test_database():
-    admin = create_engine(_dev_url_raw, isolation_level="AUTOCOMMIT")
+    admin = create_engine(_ADMIN_URL_RAW, isolation_level="AUTOCOMMIT")  # 连 appdb
+
     with admin.connect() as conn:
         conn.execute(text(f'DROP DATABASE IF EXISTS "{TEST_DB}" WITH (FORCE)'))
         conn.execute(text(f'CREATE DATABASE "{TEST_DB}"'))
+        conn.execute(text(f'ALTER DATABASE "appdb_test" OWNER TO app_client;'))
     admin.dispose()
 
     from alembic import command
@@ -39,7 +42,7 @@ def _test_database():
 
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "head")  # 此时 DATABASE_URL 已是测试库，且 app_client 是 owner
     yield
 
 

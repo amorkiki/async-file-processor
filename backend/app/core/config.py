@@ -52,12 +52,15 @@ JWT_EXPIRE_MINUTES = _read_int_env(
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
-    raise RuntimeError(
-        "DATABASE_URL 未设置。数据层只接受 PostgreSQL：\n"
-        "  启动：docker compose up -d（compose 已注入）\n"
-        "  测试：docker compose exec backend uv run pytest tests/ -v"
-    )
+    raise RuntimeError("DATABASE_URL 未设置")
 
 ADMIN_DATABASE_URL = os.getenv("ADMIN_DATABASE_URL")
 if not ADMIN_DATABASE_URL:
     raise RuntimeError("ADMIN_DATABASE_URL 未设置")
+
+_queue_backend = os.getenv("QUEUE_BACKEND", "memory")
+if _queue_backend not in ("memory", "redis"):
+    raise RuntimeError(
+        f"QUEUE_BACKEND 只能是 memory 或 redis，当前为 {_queue_backend!r}"
+    )
+QUEUE_BACKEND = _queue_backend

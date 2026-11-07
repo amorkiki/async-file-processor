@@ -3,23 +3,31 @@ import os
 from typing import Optional
 from sqlalchemy.orm import Session
 from app.core.db import SessionLocal
+from app.core.config import QUEUE_BACKEND
 from app.models import Task
 from app.plugins.registry import get_runner
 from app.adapters.task_adapter import TaskAdapter
 from fastapi_async_lib.engine.queue_manager import QueueManager
+from fastapi_async_lib.engine.redis_queue_manager import RedisQueueManager
+from fastapi_async_lib.engine.queue_backend import QueueBackend
 from fastapi_async_lib.engine.worker_pool import WorkerPool
 from fastapi_async_lib.schemas.base_task import BaseTask
 
 # ---------- 全局引擎实例 ----------
-_queue_manager: Optional[QueueManager] = None
+_queue_manager: Optional[QueueBackend] = None
 _worker_pool: Optional[WorkerPool] = None
 _worker_task: Optional[asyncio.Task] = None
 
 
-def get_queue_manager() -> QueueManager:
+def get_queue_manager() -> QueueBackend:
     global _queue_manager
     if _queue_manager is None:
-        _queue_manager = QueueManager[Task]()
+        if QUEUE_BACKEND == "memory":
+            _queue_manager = QueueManager[Task]()
+        elif QUEUE_BACKEND == "redis":
+            _queue_manager = RedisQueueManager[Task](os.environ["REDIS_URL"])
+        else:
+            raise RuntimeError("请设置QUEUE_BACKEND")
     return _queue_manager
 
 

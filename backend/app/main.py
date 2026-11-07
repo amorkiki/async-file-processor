@@ -8,7 +8,7 @@ from app.routers import tasks, auth, admin
 from app.models import ErrorOut
 from app.core.engine import start_engine, stop_engine
 from app.plugins.registry import get_registry
-from app.core.config import WORKER_COUNT
+from app.core.config import WORKER_COUNT, QUEUE_BACKEND
 from app.core.sqlstate import sqlstate_of, disposition, message_for
 
 
@@ -21,12 +21,14 @@ async def lifespan(app: FastAPI):
     print("✅ 执行器注册完成")
 
     # 3. 启动引擎
-    await start_engine(worker_count=WORKER_COUNT)
+    if QUEUE_BACKEND == "memory":
+        await start_engine(worker_count=WORKER_COUNT)
 
     yield
 
     # 4. 关闭时停止引擎
-    await stop_engine()
+    if QUEUE_BACKEND == "memory":
+        await stop_engine()
 
 
 app = FastAPI(

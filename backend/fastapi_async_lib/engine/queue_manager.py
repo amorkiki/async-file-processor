@@ -15,7 +15,7 @@ class QueueManager(Generic[T]):
     async def get(self) -> T:
         return await self._queue.get()
 
-    def task_done(self) -> None:
+    async def task_done(self, task: T | None = None) -> None:
         self._queue.task_done()
 
     def qsize(self) -> int:

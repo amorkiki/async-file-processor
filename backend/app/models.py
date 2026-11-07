@@ -1,8 +1,11 @@
 # models.py
 from typing import Optional
 from pydantic import BaseModel, EmailStr
-from sqlmodel import SQLModel, Field, JSON
+from sqlmodel import SQLModel, Field
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+
+
 from uuid import uuid4
 from enum import Enum
 from datetime import datetime, timezone
@@ -104,7 +107,9 @@ class Task(SQLModel, table=True):
     )
     type: TaskType = Field(default=TaskType.download, nullable=False)
     source_name: Optional[str] = Field(default=None, nullable=True)
-    params: dict = Field(sa_type=JSON, default_factory=dict, nullable=False)
+    params: dict = Field(
+        sa_type=postgresql.JSONB(), default_factory=dict, nullable=False
+    )
     status: TaskStatus = Field(default=TaskStatus.pending, nullable=False)
     progress: int = Field(default=0, nullable=False)
     message: str | None = None

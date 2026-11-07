@@ -1,12 +1,16 @@
 import asyncio
 import traceback
+import logging
 from typing import Callable, Awaitable, Generic, TypeVar, Optional
+from app.core.db import AdminSessionLocal
 from sqlalchemy.orm import Session
 from ..schemas.base_task import BaseTask, BaseTaskStatus
-from .queue_manager import QueueManager
 from .state_machine import create_task_state_machine, TransitionError
+from .queue_backend import QueueBackend
 
 T = TypeVar("T", bound=BaseTask)
+
+logger = logging.getLogger(__name__)
 
 # ---------- 业务执行器类型 ----------
 # 引擎层不关心具体业务，只接收一个异步函数
@@ -15,9 +19,10 @@ TaskRunner = Callable[[T, Session], Awaitable[None]]
 
 
 class Worker(Generic[T]):
+
     def __init__(
         self,
-        queue_manager: QueueManager,
+        queue_manager: QueueBackend,
         session_factory: Callable[[], Session],
         task_runner: TaskRunner[T],
         worker_id: int = 0,
@@ -49,6 +54,10 @@ class Worker(Generic[T]):
                 # Worker 任务被外部取消
                 print(f"⏹️ Worker {self.worker_id}: 任务被取消")
                 break
+            except Exception as e:
+                logger.exception("Worker %s 取任务失败，继续循环", self.worker_id)
+                await asyncio.sleep(0.5)
+                continue
 
             # 成功取出任务，并确保无论任务处理成功与否，都调用 task_done()
             try:
@@ -56,10 +65,23 @@ class Worker(Generic[T]):
                 db = self.session_factory()
                 try:
                     # ---------- 3. 从数据库获取最新任务 ----------
+                    db.info["tenant_id"] = memory_task.tenant_id
                     db_task = self._get_task_from_db(db, memory_task.id)
                     if db_task is None:
+                        admin_db = AdminSessionLocal()
+                        try:
+                            exists = (
+                                admin_db.get(self.model_class, memory_task.id)
+                                is not None
+                            )
+                        finally:
+                            admin_db.close()
+                        if exists:
+                            return RuntimeError(
+                                f"任务存在但当前租户上下文看不到: {memory_task.id} / {memory_task.tenant_id}"
+                            )
                         print(
-                            f"⏭️ Worker {self.worker_id}: 任务 {memory_task.id} 不存在，跳过"
+                            f"❌ Worker {self.worker_id}: 队列有消息但库里确实没有 {memory_task.id}"
                         )
                         continue
 
@@ -140,7 +162,7 @@ class Worker(Generic[T]):
                 finally:
                     db.close()
             finally:
-                self.queue_manager.task_done()
+                await self.queue_manager.task_done(memory_task)
 
         print(f"🟥 Worker {self.worker_id} 已退出")
 
