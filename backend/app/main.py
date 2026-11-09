@@ -1,3 +1,4 @@
+import logging
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -10,6 +11,11 @@ from app.core.engine import start_engine, stop_engine
 from app.plugins.registry import get_registry
 from app.core.config import WORKER_COUNT, QUEUE_BACKEND
 from app.core.sqlstate import sqlstate_of, disposition, message_for
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)-5s %(name)s | %(message)s",
+)
 
 
 @asynccontextmanager

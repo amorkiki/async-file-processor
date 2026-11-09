@@ -2,7 +2,14 @@
 from sqlmodel import create_engine
 from sqlalchemy import event, text
 from sqlalchemy.orm import sessionmaker, Session
-from app.core.config import DATABASE_URL, ADMIN_DATABASE_URL
+from app.core.config import (
+    DATABASE_URL,
+    ADMIN_DATABASE_URL,
+    DB_POOL_SIZE,
+    DB_MAX_OVERFLOW,
+    DB_ADMIN_POOL_SIZE,
+    DB_ADMIN_MAX_OVERFLOW,
+)
 
 
 @event.listens_for(Session, "after_begin")
@@ -20,6 +27,9 @@ def _apply_rls_tenant(session, transaction, connection):
 admin_engine = create_engine(
     ADMIN_DATABASE_URL,
     pool_pre_ping=True,
+    pool_size=DB_ADMIN_POOL_SIZE,
+    max_overflow=DB_ADMIN_MAX_OVERFLOW,
+    pool_timeout=30,
 )
 AdminSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=admin_engine)
 
@@ -37,6 +47,9 @@ engine = create_engine(
     DATABASE_URL,
     echo=False,
     pool_pre_ping=True,
+    pool_size=DB_POOL_SIZE,
+    max_overflow=DB_MAX_OVERFLOW,
+    pool_timeout=30,
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

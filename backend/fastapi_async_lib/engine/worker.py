@@ -1,5 +1,4 @@
 import asyncio
-import traceback
 import logging
 from typing import Callable, Awaitable, Generic, TypeVar, Optional
 from app.core.db import AdminSessionLocal
@@ -40,7 +39,7 @@ class Worker(Generic[T]):
     async def run(self) -> None:
         """启动 Worker 循环"""
         self._running = True
-        print(f"🟢 Worker {self.worker_id} 已启动")
+        logger.info(f"🟢 Worker {self.worker_id} 已启动")
 
         while self._running:
             # ---------- 1. 从队列获取任务（带超时，每秒醒来一次） ----------
@@ -52,7 +51,7 @@ class Worker(Generic[T]):
                 continue
             except asyncio.CancelledError:
                 # Worker 任务被外部取消
-                print(f"⏹️ Worker {self.worker_id}: 任务被取消")
+                logger.info(f"⏹️ Worker {self.worker_id}: 任务被取消")
                 break
             except Exception as e:
                 logger.exception("Worker %s 取任务失败，继续循环", self.worker_id)
@@ -80,19 +79,19 @@ class Worker(Generic[T]):
                             return RuntimeError(
                                 f"任务存在但当前租户上下文看不到: {memory_task.id} / {memory_task.tenant_id}"
                             )
-                        print(
+                        logger.error(
                             f"❌ Worker {self.worker_id}: 队列有消息但库里确实没有 {memory_task.id}"
                         )
                         continue
 
-                    # ---------- 4. 状态机：尝试转为 running ----------
+                    # ---------- 4. 第一道：状态机预检（本地，防非法转移） ----------
                     sm = create_task_state_machine()
                     sm.reset(db_task.status.value)
                     try:
                         sm.transition_to(BaseTaskStatus.running.value)
                     except TransitionError as e:
                         current_status = db_task.status.value
-                        print(
+                        logger.error(
                             f"⚠️ Worker {self.worker_id}: 任务 {memory_task.id} "
                             f"无法从 {current_status} 转为 running（原因: {e}），跳过执行"
                         )
@@ -105,10 +104,23 @@ class Worker(Generic[T]):
                             # 任务已处于终态，无需修改，直接跳过
                             pass
                         continue
-                    # 转换成功，更新数据库状态为 running
-                    db_task.update_status(BaseTaskStatus.running, "任务开始执行")
-                    db.commit()
-                    print(
+                    # ---------- 5. 第二道：条件更新抢占（跨进程，唯一裁判） ----------
+                    if not db_task.claim_running():
+                        current = db.get(self.model_class, memory_task.id)
+                        if current is None:
+                            logger.error(
+                                "Worker %s: 队列有消息但库里没有 %s",
+                                self.worker_id,
+                                memory_task.id,
+                            )
+                        else:
+                            logger.info(
+                                f"⏭️ Worker {self.worker_id}: 任务 {memory_task.id} "
+                                f"已被抢占或已是终态（{current.status}），跳过"
+                            )
+                        continue
+
+                    logger.info(
                         f"▶️ Worker {self.worker_id}: 任务 {memory_task.id} 已锁定为 running"
                     )
 
@@ -117,7 +129,7 @@ class Worker(Generic[T]):
                         await self.task_runner(db_task, db)
                     except asyncio.CancelledError:
                         # 可能在执行过程中被取消
-                        print(f"⏹️ Worker {self.worker_id}: 执行中被取消")
+                        logger.info(f"⏹️ Worker {self.worker_id}: 执行中被取消")
                         sm.reset(db_task.status.value)
                         try:
                             sm.transition_to(BaseTaskStatus.cancelled.value)
@@ -131,11 +143,11 @@ class Worker(Generic[T]):
                         raise  # 重新抛出，让外层捕获并退出循环
                     except Exception as e:
                         # 业务异常 → failed
-                        print(
-                            f"❌ Worker {self.worker_id}: 任务 {memory_task.id} 执行异常: {e}"
+                        logger.exception(
+                            "❌ Worker %s: 任务 %s 执行异常",
+                            self.worker_id,
+                            memory_task.id,
                         )
-                        # 把当前正在处理的异常的完整堆栈跟踪（traceback）打印出来
-                        traceback.print_exc()
                         db.rollback()
                         sm.reset(db_task.status.value)
                         try:
@@ -153,7 +165,7 @@ class Worker(Generic[T]):
                             sm.transition_to(BaseTaskStatus.done.value)
                             db_task.update_status(BaseTaskStatus.done, "任务完成")
                             db.commit()
-                            print(
+                            logger.info(
                                 f"✅ Worker {self.worker_id}: 任务 {memory_task.id} 已完成"
                             )
                         except TransitionError:
@@ -164,7 +176,7 @@ class Worker(Generic[T]):
             finally:
                 await self.queue_manager.task_done(memory_task)
 
-        print(f"🟥 Worker {self.worker_id} 已退出")
+        logger.info(f"🟥 Worker {self.worker_id} 已退出")
 
     def _get_task_from_db(self, db: Session, task_id: str) -> Optional[T]:
         if self.model_class is None:

@@ -64,3 +64,8 @@ if _queue_backend not in ("memory", "redis"):
         f"QUEUE_BACKEND 只能是 memory 或 redis，当前为 {_queue_backend!r}"
     )
 QUEUE_BACKEND = _queue_backend
+
+DB_POOL_SIZE = _read_int_env("DB_POOL_SIZE", 5)
+DB_MAX_OVERFLOW = _read_int_env("DB_MAX_OVERFLOW", 10)
+DB_ADMIN_POOL_SIZE = _read_int_env("DB_ADMIN_POOL_SIZE", 1)
+DB_ADMIN_MAX_OVERFLOW = _read_int_env("DB_ADMIN_MAX_OVERFLOW", 0, min_value=0)

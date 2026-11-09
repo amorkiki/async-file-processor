@@ -1,8 +1,14 @@
 import asyncio
 import signal
+import logging
 
 from app.core.config import QUEUE_BACKEND, WORKER_COUNT
 from app.core.engine import start_engine, stop_engine
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)-5s %(name)s | %(message)s",
+)
 
 
 async def main() -> None:
