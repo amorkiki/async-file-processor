@@ -1,11 +1,14 @@
-from sqlalchemy import update
+from sqlalchemy import update, func, text
 from typing import Optional
 from datetime import datetime
 from app.models import Task, TaskStatus
+from app.core.config import LEASE_SECONDS
 from fastapi_async_lib.schemas.base_task import BaseTask, BaseTaskStatus
 
 
 class TaskAdapter(BaseTask):
+    TERMINAL = {BaseTaskStatus.done, BaseTaskStatus.failed, BaseTaskStatus.cancelled}
+
     def __init__(self, task: Task, db_session):
         self._task = task
         self._db = db_session
@@ -46,6 +49,9 @@ class TaskAdapter(BaseTask):
         self._task.status = TaskStatus(status.value)
         if message:
             self._task.message = message
+        if status in self.TERMINAL:
+            self._task.expire_at = None
+            self._task.lease_owner = None
         self._db.commit()
 
     def update_progress(self, progress: int, message: Optional[str] = None) -> None:
@@ -57,7 +63,7 @@ class TaskAdapter(BaseTask):
     def get_raw_task(self) -> Task:
         return self._task
 
-    def claim_running(self) -> bool:
+    def claim_running(self, lease_owner: str) -> bool:
         """抢占任务：把 pending 改成 running。
 
         ⚠️ 契约（重要）：
@@ -71,7 +77,12 @@ class TaskAdapter(BaseTask):
             self._db.execute(
                 update(Task)
                 .where(Task.id == self._task.id, Task.status == TaskStatus.pending)
-                .values(status=TaskStatus.running, message="任务开始执行")
+                .values(
+                    status=TaskStatus.running,
+                    message="任务开始执行",
+                    lease_owner=lease_owner,
+                    expire_at=func.now() + text(f"interval '{LEASE_SECONDS} seconds'"),
+                )
                 .returning(Task.id)
             ).first()
             is not None

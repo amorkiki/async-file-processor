@@ -69,3 +69,6 @@ DB_POOL_SIZE = _read_int_env("DB_POOL_SIZE", 5)
 DB_MAX_OVERFLOW = _read_int_env("DB_MAX_OVERFLOW", 10)
 DB_ADMIN_POOL_SIZE = _read_int_env("DB_ADMIN_POOL_SIZE", 1)
 DB_ADMIN_MAX_OVERFLOW = _read_int_env("DB_ADMIN_MAX_OVERFLOW", 0, min_value=0)
+
+HEARTBEAT_SECONDS = _read_int_env("HEARTBEAT_SECONDS", 3, min_value=1, max_value=60)
+LEASE_SECONDS = _read_int_env("LEASE_SECONDS", 8, min_value=1, max_value=300)

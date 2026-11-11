@@ -1,0 +1,165 @@
+import asyncio
+import logging
+from typing import Callable, Optional
+from types import SimpleNamespace
+from sqlalchemy.orm import Session
+from sqlalchemy import update, func, text, select
+from app.core.config import HEARTBEAT_SECONDS, LEASE_SECONDS
+from app.models import Task, TaskStatus
+from fastapi_async_lib.engine.queue_manager import QueueManager
+
+logger = logging.getLogger(__name__)
+
+
+class LeaseRegistry:
+    def __init__(self):
+        self._holds: dict[str, tuple[str, str]] = {}  # task_id -> (token, tenant_id)
+        self._lost: set[str] = set()
+
+    def hold(self, task_id: str, token: str, tenant_id: str) -> None:
+        self._holds[task_id] = (token, tenant_id)
+
+    def release(self, task_id: str) -> None:
+        self._holds.pop(task_id, None)
+        self._lost.discard(task_id)
+
+    def snapshot(self) -> list[tuple[str, str, str]]:
+        return [(tid, tok, ten) for tid, (tok, ten) in self._holds.items()]
+
+    def mark_lost(self, task_id: str) -> None:
+        self._lost.add(task_id)
+
+    def drop(self, task_id: str) -> None:
+        """停止续租，但保留 lost 标记——worker 还要据此决定是否写终态。"""
+        self._holds.pop(task_id, None)
+
+    def is_lost(self, task_id: str) -> bool:
+        return task_id in self._lost
+
+
+_lease_registry: Optional[LeaseRegistry] = None
+
+
+async def lease_heartbeat_loop(
+    registry: LeaseRegistry,
+    session_factory: Callable[[], Session],
+    h: int = HEARTBEAT_SECONDS,
+    lease_seconds: int = LEASE_SECONDS,
+) -> None:
+    while True:
+        try:
+            await asyncio.sleep(h)
+            for task_id, token, tenant_id in registry.snapshot():
+                db = None
+                try:
+                    db = session_factory()
+                    db.info["tenant_id"] = tenant_id
+                    res = db.execute(
+                        update(Task)
+                        .where(
+                            Task.id == task_id,
+                            Task.status == TaskStatus.running,
+                            Task.lease_owner == token,
+                        )
+                        .values(
+                            expire_at=func.now()
+                            + text(f"interval '{lease_seconds} seconds'")
+                        )
+                    )
+                    n = res.rowcount
+                    if n == 0:
+                        db.rollback()
+                        registry.mark_lost(task_id)
+                        registry.drop(task_id)  # ← 不再续租，也不再刷日志
+                        logger.error("租约丢失: %s (心跳续期 0 行)", task_id)
+                    else:
+                        db.commit()
+                except Exception:
+                    logger.exception("任务 %s 心跳失败，跳过本轮", task_id)
+                finally:
+                    if db is not None:
+                        db.close()
+        except Exception:
+            logger.exception("心跳循环本轮异常，继续下一轮")
+
+
+def get_lease_registry() -> LeaseRegistry:
+    global _lease_registry
+    if _lease_registry is None:
+        _lease_registry = LeaseRegistry()
+    return _lease_registry
+
+
+async def reclaim_expired(
+    admin_session_factory: Callable[[], Session], queue_manager: QueueManager
+) -> int:
+    """扫出过期租约的任务，改回 pending 并重新入队。返回回收条数。"""
+    db = admin_session_factory()
+    try:
+        rows = db.execute(
+            select(Task.id, Task.tenant_id)
+            .where(Task.status == TaskStatus.running, Task.expire_at < func.now())
+            .order_by(Task.expire_at)
+            .limit(100)
+            .with_for_update(skip_locked=True)  # ← 关键：锁住选中的行
+        ).all()
+        for task_id, tenant_id in rows:
+            db.execute(
+                update(Task)
+                .where(
+                    Task.id == task_id,
+                    Task.status == TaskStatus.running,  # ← 再确认
+                    Task.expire_at < func.now(),
+                )
+                .values(status=TaskStatus.pending, expire_at=None, lease_owner=None)
+            )
+            db.commit()
+            try:
+                await queue_manager.put(
+                    SimpleNamespace(id=task_id, tenant_id=tenant_id)
+                )
+            except Exception:
+                logger.exception("回收后重新入队失败: %s（待启动扫描兜底）", task_id)
+
+    finally:
+        db.close()
+
+    return len(rows)
+
+
+async def reclaim_loop(
+    admin_session_factory, queue_manager, interval: float = 2.0
+) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            n = await reclaim_expired(admin_session_factory, queue_manager)
+            if n:
+                logger.info("清扫器：回收 %d 条过期任务并重新入队", n)
+        except Exception:
+            logger.exception("清扫器本轮失败，下一轮继续")
+
+
+async def rescan_pending(
+    admin_session_factory, queue_manager, older_than: int = 30
+) -> int:
+    """启动扫描：把『库里 pending 但可能没消息』的旧任务重新投递。"""
+    db = admin_session_factory()
+    try:
+        rows = db.execute(
+            select(Task.id, Task.tenant_id)
+            .where(
+                Task.status == TaskStatus.pending,
+                Task.created_at < func.now() - text(f"interval '{older_than} seconds'"),
+            )
+            .order_by(Task.created_at)
+            .limit(200)
+        ).all()
+    finally:
+        db.close()
+
+    for task_id, tenant_id in rows:
+        await queue_manager.put(SimpleNamespace(id=task_id, tenant_id=tenant_id))
+        logger.info("启动扫描：重投 pending 任务 %s", task_id)
+
+    return len(rows)

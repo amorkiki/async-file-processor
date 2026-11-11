@@ -93,6 +93,12 @@ type_values = [f"'{item.value}'" for item in TaskType]
 class Task(SQLModel, table=True):
     __table_args__ = (
         sa.Index("ix_task_status_created", "status", sa.text("created_at DESC")),
+        sa.Index(
+            "ix_task_lease",
+            "status",
+            "expire_at",
+            postgresql_where=sa.text("status = 'running'"),
+        ),
         sa.CheckConstraint(
             f"status IN ({','.join(status_values)})",
             name="ck_status_valid",
@@ -125,6 +131,10 @@ class Task(SQLModel, table=True):
         nullable=False,
     )
     tenant_id: str = Field(foreign_key="tenant.id", nullable=False, index=True)
+    expire_at: datetime | None = Field(
+        default=None, sa_type=sa.DateTime(timezone=True), nullable=True
+    )
+    lease_owner: str | None = Field(default=None, nullable=True)
 
 
 class TaskCreate(BaseModel):

@@ -3,16 +3,36 @@ import signal
 import logging
 
 from app.core.config import QUEUE_BACKEND, WORKER_COUNT
-from app.core.engine import start_engine, stop_engine
+from app.core.engine import start_engine, stop_engine, get_queue_manager
+from app.core.lease import (
+    lease_heartbeat_loop,
+    get_lease_registry,
+    reclaim_loop,
+    rescan_pending,
+)
+from app.core.db import SessionLocal, AdminSessionLocal
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)-5s %(name)s | %(message)s",
 )
 
+logger = logging.getLogger(__name__)
+
 
 async def main() -> None:
+    # ① start_engine()        → 起 N 个 worker 协程，开始消费队列
+    # ② create_task(心跳)     → 起一个后台协程，周期性续租
+    # ③ await stop.wait()     → 挂在这里，直到收到 SIGTERM / SIGINT
+    # ④ 进程收到终止信号 → 事件循环把 stop.set() 排进回调 → wait() 返回
+    # ⑤ 收尾：cancel 心跳 → stop_engine()
     await start_engine(worker_count=WORKER_COUNT)
+    await rescan_pending(AdminSessionLocal, get_queue_manager())
+
+    hb_task = asyncio.create_task(
+        lease_heartbeat_loop(get_lease_registry(), SessionLocal)
+    )
+    rp_task = asyncio.create_task(reclaim_loop(AdminSessionLocal, get_queue_manager()))
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -20,6 +40,12 @@ async def main() -> None:
         loop.add_signal_handler(sig, stop.set)
 
     await stop.wait()
+
+    for t in (hb_task, rp_task):
+        t.cancel()
+
+    await asyncio.gather(hb_task, rp_task, return_exceptions=True)
+
     await stop_engine()
 
 

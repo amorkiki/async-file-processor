@@ -1,11 +1,14 @@
 import asyncio
 import logging
+from uuid import uuid4
 from typing import Callable, Awaitable, Generic, TypeVar, Optional
 from app.core.db import AdminSessionLocal
+from app.core.runtime import PROCESS_ID
 from sqlalchemy.orm import Session
 from ..schemas.base_task import BaseTask, BaseTaskStatus
 from .state_machine import create_task_state_machine, TransitionError
 from .queue_backend import QueueBackend
+from app.core.lease import get_lease_registry
 
 T = TypeVar("T", bound=BaseTask)
 
@@ -18,6 +21,14 @@ TaskRunner = Callable[[T, Session], Awaitable[None]]
 
 
 class Worker(Generic[T]):
+    """Worker 主循环：取 → 抢 → 跑 → 收尾。
+
+    每个任务的流水线：
+        fetch   : queue.get()
+        claim   : 状态机预检 → claim_running() → registry.hold()
+        execute : task_runner()
+        finalize: 写终态（含 lost 检查）→ registry.release() → task_done()
+    """
 
     def __init__(
         self,
@@ -40,6 +51,8 @@ class Worker(Generic[T]):
         """启动 Worker 循环"""
         self._running = True
         logger.info(f"🟢 Worker {self.worker_id} 已启动")
+        registry = get_lease_registry()
+        lease_token = f"{PROCESS_ID}:{self.worker_id}:{uuid4().hex[:8]}"
 
         while self._running:
             # ---------- 1. 从队列获取任务（带超时，每秒醒来一次） ----------
@@ -105,7 +118,7 @@ class Worker(Generic[T]):
                             pass
                         continue
                     # ---------- 5. 第二道：条件更新抢占（跨进程，唯一裁判） ----------
-                    if not db_task.claim_running():
+                    if not db_task.claim_running(lease_token):
                         current = db.get(self.model_class, memory_task.id)
                         if current is None:
                             logger.error(
@@ -119,12 +132,13 @@ class Worker(Generic[T]):
                                 f"已被抢占或已是终态（{current.status}），跳过"
                             )
                         continue
-
+                    registry.hold(memory_task.id, lease_token, memory_task.tenant_id)
                     logger.info(
                         f"▶️ Worker {self.worker_id}: 任务 {memory_task.id} 已锁定为 running"
                     )
 
                     # ---------- 5. 执行业务逻辑 ----------
+                    lost = False
                     try:
                         await self.task_runner(db_task, db)
                     except asyncio.CancelledError:
@@ -143,34 +157,43 @@ class Worker(Generic[T]):
                         raise  # 重新抛出，让外层捕获并退出循环
                     except Exception as e:
                         # 业务异常 → failed
-                        logger.exception(
-                            "❌ Worker %s: 任务 %s 执行异常",
-                            self.worker_id,
-                            memory_task.id,
-                        )
-                        db.rollback()
-                        sm.reset(db_task.status.value)
-                        try:
-                            sm.transition_to(BaseTaskStatus.failed.value)
-                            db_task.update_status(
-                                BaseTaskStatus.failed, f"执行失败: {e}"
+                        lost = registry.is_lost(memory_task.id)
+                        if lost:
+                            logger.warning(
+                                "任务 %s 执行异常且已失去租约，跳过写 failed",
+                                memory_task.id,
                             )
-                            db.commit()
-                        except TransitionError:
-                            pass
+                        else:
+                            db.rollback()
+                            sm.reset(db_task.status.value)
+                            try:
+                                sm.transition_to(BaseTaskStatus.failed.value)
+                                db_task.update_status(
+                                    BaseTaskStatus.failed, f"执行失败: {e}"
+                                )
+                                db.commit()
+                            except TransitionError:
+                                pass
                     else:
                         # ---------- 6. 业务执行成功，尝试转为 done ----------
-                        sm.reset(db_task.status.value)
-                        try:
-                            sm.transition_to(BaseTaskStatus.done.value)
-                            db_task.update_status(BaseTaskStatus.done, "任务完成")
-                            db.commit()
-                            logger.info(
-                                f"✅ Worker {self.worker_id}: 任务 {memory_task.id} 已完成"
+                        lost = registry.is_lost(memory_task.id)
+                        if lost:
+                            logger.warning(
+                                "任务 %s 执行期间失去租约，跳过写 done", memory_task.id
                             )
-                        except TransitionError:
-                            pass
-
+                        else:
+                            sm.reset(db_task.status.value)
+                            try:
+                                sm.transition_to(BaseTaskStatus.done.value)
+                                db_task.update_status(BaseTaskStatus.done, "任务完成")
+                                db.commit()
+                                logger.info(
+                                    f"✅ Worker {self.worker_id}: 任务 {memory_task.id} 已完成"
+                                )
+                            except TransitionError:
+                                pass
+                    finally:
+                        registry.release(memory_task.id)
                 finally:
                     db.close()
             finally:
