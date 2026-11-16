@@ -4,7 +4,7 @@ from typing import Callable, Optional
 from types import SimpleNamespace
 from sqlalchemy.orm import Session
 from sqlalchemy import update, func, text, select
-from app.core.config import HEARTBEAT_SECONDS, LEASE_SECONDS
+from app.core.config import HEARTBEAT_SECONDS, LEASE_SECONDS, RETRY_MAX_ATTEMPTS
 from app.models import Task, TaskStatus
 from fastapi_async_lib.engine.queue_manager import QueueManager
 
@@ -19,22 +19,22 @@ class LeaseRegistry:
     def hold(self, task_id: str, token: str, tenant_id: str) -> None:
         self._holds[task_id] = (token, tenant_id)
 
-    def release(self, task_id: str) -> None:
-        self._holds.pop(task_id, None)
-        self._lost.discard(task_id)
-
     def snapshot(self) -> list[tuple[str, str, str]]:
         return [(tid, tok, ten) for tid, (tok, ten) in self._holds.items()]
 
     def mark_lost(self, task_id: str) -> None:
         self._lost.add(task_id)
 
+    def is_lost(self, task_id: str) -> bool:
+        return task_id in self._lost
+
+    def release(self, task_id: str) -> None:
+        self._holds.pop(task_id, None)
+        self._lost.discard(task_id)
+
     def drop(self, task_id: str) -> None:
         """停止续租，但保留 lost 标记——worker 还要据此决定是否写终态。"""
         self._holds.pop(task_id, None)
-
-    def is_lost(self, task_id: str) -> bool:
-        return task_id in self._lost
 
 
 _lease_registry: Optional[LeaseRegistry] = None
@@ -88,6 +88,11 @@ def get_lease_registry() -> LeaseRegistry:
     if _lease_registry is None:
         _lease_registry = LeaseRegistry()
     return _lease_registry
+
+
+# 单一写者提醒：本模块的所有扫描器只做「投递消息 + 清字段」，
+# 绝不把 status 改成 running——那会造出一条没有租约的 running，
+# 清扫器永远扫不到它。状态转移只由 claim_running() 负责。
 
 
 async def reclaim_expired(
@@ -163,3 +168,76 @@ async def rescan_pending(
         logger.info("启动扫描：重投 pending 任务 %s", task_id)
 
     return len(rows)
+
+
+async def reclaim_retry(
+    admin_session_factory: Callable[[], Session], queue_manager
+) -> int:
+    db = admin_session_factory()
+    try:
+        # 先判死再投递
+        _mark_poisoned_failed(db)
+        rows = db.execute(
+            select(Task.id, Task.tenant_id)
+            .where(
+                Task.status == TaskStatus.pending,
+                Task.next_retry_at.isnot(None),
+                Task.next_retry_at <= func.now(),
+            )
+            .order_by(Task.next_retry_at)
+            .limit(100)
+            .with_for_update(skip_locked=True)
+        ).all()
+        for task_id, tenant_id in rows:
+            db.execute(
+                update(Task)
+                .where(
+                    Task.id == task_id,
+                    Task.status == TaskStatus.pending,
+                    Task.next_retry_at.isnot(None),
+                    Task.next_retry_at <= func.now(),
+                )
+                .values(next_retry_at=None)
+            )
+            db.commit()
+            try:
+                await queue_manager.put(
+                    SimpleNamespace(id=task_id, tenant_id=tenant_id)
+                )
+            except Exception:
+                logger.exception("重试重新入队失败: %s（待启动扫描兜底）", task_id)
+    finally:
+        db.close()
+    return len(rows)
+
+
+async def retry_loop(
+    admin_session_factory, queue_manager, interval: float = 3.0
+) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            n = await reclaim_retry(admin_session_factory, queue_manager)
+            if n:
+                logger.info("重试扫描器：扫描到 %d 条待重试任务并重新入队", n)
+        except Exception:
+            logger.exception("重试扫描器本轮失败，下一轮继续")
+
+
+def _mark_poisoned_failed(db) -> int:
+    poisoned = db.execute(
+        update(Task)
+        .where(Task.status == TaskStatus.pending, Task.attempt >= RETRY_MAX_ATTEMPTS)
+        .values(
+            status=TaskStatus.failed,
+            message=f"超过最大尝试次数（{RETRY_MAX_ATTEMPTS}），判定为毒丸任务",
+            next_retry_at=None,
+            expire_at=None,
+            lease_owner=None,
+        )
+        .returning(Task.id)
+    ).all()
+    db.commit()
+    for (task_id,) in poisoned:
+        logger.error("毒丸任务判死: %s", task_id)
+    return len(poisoned)

@@ -1,8 +1,8 @@
-from sqlalchemy import update, func, text
+from sqlalchemy import update, func, text, or_
 from typing import Optional
 from datetime import datetime
 from app.models import Task, TaskStatus
-from app.core.config import LEASE_SECONDS
+from app.core.config import LEASE_SECONDS, RETRY_MAX_ATTEMPTS
 from fastapi_async_lib.schemas.base_task import BaseTask, BaseTaskStatus
 
 
@@ -42,6 +42,10 @@ class TaskAdapter(BaseTask):
     def created_at(self) -> datetime:
         return self._task.created_at
 
+    @property
+    def attempt(self) -> int:
+        return self._task.attempt
+
     # ---------- 引擎层需要的方法 ----------
     def update_status(
         self, status: BaseTaskStatus, message: Optional[str] = None
@@ -66,24 +70,30 @@ class TaskAdapter(BaseTask):
     def claim_running(self, lease_owner: str) -> bool:
         """抢占任务：把 pending 改成 running。
 
-        ⚠️ 契约（重要）：
-        1. 本方法会 commit 当前会话（Session.commit 是会话级的，不只提交这条 UPDATE）；
-            因此调用前不要在该会话里留下"想延后提交"的改动。
-        2. 返回 True = 我抢到了；False = 已被别人抢走 / 已是终态 / 行不存在。
-            调用方必须根据返回值决定是否继续执行，**不能忽略**。
+        为什么必须带 status='pending'：
+            这是本项目的【并发幂等】来源——检查与写入在同一条 UPDATE 里，
+            第二个执行者会拿到 0 行并放弃。状态转移只允许从这里发生（单一写者）。
+        注意：它只保证「同一时刻只有一个执行者」，不保证「先后多次的副作用不叠加」。
         """
 
         won = (
             self._db.execute(
                 update(Task)
-                .where(Task.id == self._task.id, Task.status == TaskStatus.pending)
+                .where(
+                    Task.id == self._task.id,
+                    Task.status == TaskStatus.pending,
+                    or_(Task.next_retry_at.is_(None), Task.next_retry_at <= func.now()),
+                    Task.attempt < RETRY_MAX_ATTEMPTS,
+                )
                 .values(
                     status=TaskStatus.running,
                     message="任务开始执行",
+                    attempt=Task.attempt + 1,
+                    next_retry_at=None,
                     lease_owner=lease_owner,
                     expire_at=func.now() + text(f"interval '{LEASE_SECONDS} seconds'"),
                 )
-                .returning(Task.id)
+                .returning(Task.id, Task.attempt)
             ).first()
             is not None
         )
@@ -95,3 +105,19 @@ class TaskAdapter(BaseTask):
             self._db.rollback()
 
         return won
+
+    def schedule_retry(self, message: str, delay_seconds: float) -> None:
+        """失败但还该重试：回 pending、排好下次时间、释放租约（一次提交）。"""
+        self._db.execute(
+            update(Task)
+            .where(Task.id == self._task.id)
+            .values(
+                status=TaskStatus.pending,
+                message=message,
+                next_retry_at=func.now() + text(f"interval '{delay_seconds} seconds'"),
+                expire_at=None,
+                lease_owner=None,
+            )
+        )
+        self._db.commit()
+        self._db.expire(self._task)  # 让对象重读，别拿着旧值

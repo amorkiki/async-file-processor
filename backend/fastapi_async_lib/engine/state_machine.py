@@ -117,7 +117,9 @@ def create_task_state_machine() -> StateMachine:
     pending → running → failed
     pending → running → cancelled
     pending → cancelled
+    pending → running → pending
     """
+
     sm = StateMachine(initial_state="pending")
 
     # 允许的状态转换
@@ -130,6 +132,8 @@ def create_task_state_machine() -> StateMachine:
             ("running", "done"),
             ("running", "failed"),
             ("running", "cancelled"),
+            # running → 重试
+            ("running", "pending"),
         ]
     )
     return sm

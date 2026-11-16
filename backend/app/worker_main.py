@@ -9,6 +9,7 @@ from app.core.lease import (
     get_lease_registry,
     reclaim_loop,
     rescan_pending,
+    retry_loop,
 )
 from app.core.db import SessionLocal, AdminSessionLocal
 
@@ -33,6 +34,7 @@ async def main() -> None:
         lease_heartbeat_loop(get_lease_registry(), SessionLocal)
     )
     rp_task = asyncio.create_task(reclaim_loop(AdminSessionLocal, get_queue_manager()))
+    ry_task = asyncio.create_task(retry_loop(AdminSessionLocal, get_queue_manager()))
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -41,10 +43,10 @@ async def main() -> None:
 
     await stop.wait()
 
-    for t in (hb_task, rp_task):
+    for t in (hb_task, rp_task, ry_task):
         t.cancel()
 
-    await asyncio.gather(hb_task, rp_task, return_exceptions=True)
+    await asyncio.gather(hb_task, rp_task, ry_task, return_exceptions=True)
 
     await stop_engine()
 

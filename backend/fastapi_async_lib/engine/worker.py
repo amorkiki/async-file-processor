@@ -4,11 +4,13 @@ from uuid import uuid4
 from typing import Callable, Awaitable, Generic, TypeVar, Optional
 from app.core.db import AdminSessionLocal
 from app.core.runtime import PROCESS_ID
+from app.core.lease import get_lease_registry
+from app.core.config import RETRY_MAX_ATTEMPTS
+import app.core.retry as retry
 from sqlalchemy.orm import Session
 from ..schemas.base_task import BaseTask, BaseTaskStatus
 from .state_machine import create_task_state_machine, TransitionError
 from .queue_backend import QueueBackend
-from app.core.lease import get_lease_registry
 
 T = TypeVar("T", bound=BaseTask)
 
@@ -187,11 +189,24 @@ class Worker(Generic[T]):
             else:
                 db.rollback()
                 sm.reset(db_task.status.value)
+                attempt = db_task.attempt
                 try:
-                    sm.transition_to(BaseTaskStatus.failed.value)
-                    db_task.update_status(BaseTaskStatus.failed, f"执行失败: {e}")
-                    db.commit()
-                except TransitionError:
+                    if retry.is_retriable(e) and (attempt < RETRY_MAX_ATTEMPTS):
+                        sm.transition_to(BaseTaskStatus.pending.value)
+                        # 重试会再次执行 runner：业务副作用必须幂等（见 process 插件的覆盖写）。
+                        db_task.schedule_retry(
+                            f"第 {attempt} 次失败，待重试: {type(e).__name__}: {e}",
+                            retry.backoff_delay(attempt),
+                        )
+                    else:
+                        sm.transition_to(BaseTaskStatus.failed.value)
+                        db_task.update_status(
+                            BaseTaskStatus.failed,
+                            f"不可重试或已达上限（第 {attempt} 次）: {type(e).__name__}: {e}",
+                        )
+                        db.commit()
+                except TransitionError as exc:
+                    logger.warning("状态转移被拒: %s", exc)
                     pass
         else:
             # ---------- 业务执行成功，尝试转为 done ----------

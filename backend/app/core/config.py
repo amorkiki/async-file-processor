@@ -72,3 +72,14 @@ DB_ADMIN_MAX_OVERFLOW = _read_int_env("DB_ADMIN_MAX_OVERFLOW", 0, min_value=0)
 
 HEARTBEAT_SECONDS = _read_int_env("HEARTBEAT_SECONDS", 3, min_value=1, max_value=60)
 LEASE_SECONDS = _read_int_env("LEASE_SECONDS", 8, min_value=1, max_value=300)
+
+RETRY_MAX_ATTEMPTS = _read_int_env("RETRY_MAX_ATTEMPTS", 3)
+RETRY_BASE_SECONDS = _read_int_env("RETRY_BASE_SECONDS", 5)
+RETRY_MAX_DELAY = _read_int_env("RETRY_MAX_DELAY", 60, min_value=1, max_value=600)
+
+QUEUE_MAX_LENGTH = _read_int_env(
+    "QUEUE_MAX_LENGTH", 1000, min_value=1, max_value=100000
+)
+RETRY_AFTER_SECONDS = _read_int_env(
+    "RETRY_AFTER_SECONDS", 60, min_value=1, max_value=600
+)

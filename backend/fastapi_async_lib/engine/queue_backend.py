@@ -25,3 +25,7 @@ class QueueBackend(Protocol[T]):
     ) -> None:
         """结束任务（引擎层调用）"""
         ...
+
+    async def length(self) -> int:
+        """当前积压任务数（引擎/入口用于限流）"""
+        ...

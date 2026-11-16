@@ -48,3 +48,6 @@ class RedisQueueManager(Generic[T]):
 
     async def task_done(self, task: T) -> None:
         await self._redis.lrem(self._processing_key, 1, self._payload(task))
+
+    async def length(self) -> int:
+        return int(await self._redis.llen(self._queue_key))

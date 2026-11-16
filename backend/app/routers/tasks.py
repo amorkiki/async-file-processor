@@ -1,8 +1,9 @@
 # tasks.py
+import shutil
+import logging
 from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
 from sqlmodel import Session, select, func
 from uuid import UUID, uuid4
-import shutil
 from app.models import (
     Task,
     TaskCreate,
@@ -14,13 +15,14 @@ from app.models import (
 )
 from app.core.db import get_session
 from app.core.deps import get_current_user
-from app.core.engine import submit_task_to_queue
-from app.core.config import UPLOAD_DIR
+from app.core.engine import submit_task_to_queue, get_queue_manager
+from app.core.config import UPLOAD_DIR, QUEUE_MAX_LENGTH, RETRY_AFTER_SECONDS
 from fastapi_async_lib.engine.state_machine import (
     create_task_state_machine,
     TransitionError,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 
@@ -36,7 +38,20 @@ async def submit_task(
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
-    # 1. 创建 Task 对象
+    # 0. backpressure
+    queue_manager = get_queue_manager()
+    try:
+        backlog = await queue_manager.length()
+    except Exception:
+        logger.exception("读取队列长度失败，按 fail-closed 拒绝")
+        raise HTTPException(status_code=503, detail="队列状态未知，请稍后重试")
+    if backlog >= QUEUE_MAX_LENGTH:
+        raise HTTPException(
+            status_code=429,
+            detail=f"队列已满，请约 {RETRY_AFTER_SECONDS} 秒后重试",
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+        )
+    # 1. create Task
     source_name = payload.params.get("source_name")
     task = Task(
         type=payload.type,

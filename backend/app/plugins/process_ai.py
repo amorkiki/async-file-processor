@@ -152,6 +152,8 @@ async def run_process(task: Task, db: Session) -> None:
 
     # 确保输出目录存在
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    # 幂等说明：输出按 task_id 命名，重复执行是【覆盖写】，所以本项目在业务侧
+    # 靠"同名覆盖"获得重放安全。若改成追加写 / 调外部 API，这里就必须自己做幂等。
     result_path = OUTPUT_DIR / f"{task.id}_cleaned.json"
     async with aiofiles.open(result_path, "w", encoding="utf-8") as f:
         await f.write(json.dumps(result_json, indent=2, ensure_ascii=False))

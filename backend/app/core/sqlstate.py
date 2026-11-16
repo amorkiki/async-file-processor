@@ -6,7 +6,8 @@ DISPOSITION: dict[str, str] = {
     "22": "bad_value",  # data_exception：值转不成目标类型 —— 改数据，重试没用
     "23": "bad_value",  # integrity_constraint_violation —— 改数据，重试没用
     "25": "must_rollback",  # invalid_transaction_state —— 必须先 rollback
-    "40": "retry",  # transaction_rollback：序列化失败 / 死锁 —— 可以重试（M3）
+    "40": "retry",  # transaction_rollback：序列化失败 / 死锁 —— 可以重试
+    "08": "retry",  # connection_exception：连接失败/中断 —— 等一等再连
 }
 
 MESSAGE: dict[str, str] = {

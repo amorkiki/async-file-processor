@@ -7,7 +7,7 @@ T = TypeVar("T", bound=BaseTask)
 
 class QueueManager(Generic[T]):
     def __init__(self):
-        self._queue: asyncio.Queue[T] = asyncio.Queue()
+        self._queue: asyncio.Queue[T] = asyncio.Queue()  # ← 进程内的 asyncio.Queue
 
     async def put(self, task: T) -> None:
         await self._queue.put(task)
@@ -18,7 +18,7 @@ class QueueManager(Generic[T]):
     async def task_done(self, task: T | None = None) -> None:
         self._queue.task_done()
 
-    def qsize(self) -> int:
+    async def length(self) -> int:
         return self._queue.qsize()
 
     def empty(self) -> bool:
