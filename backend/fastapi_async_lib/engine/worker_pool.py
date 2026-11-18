@@ -4,6 +4,7 @@ from typing import List, Callable, Optional
 from sqlalchemy.orm import Session
 from .worker import Worker, TaskRunner
 from .queue_backend import QueueBackend
+from ..schemas.protocols import LeaseRegistryProtocol, RetryPolicyProtocol
 
 logger = logging.getLogger(__name__)
 
@@ -12,19 +13,28 @@ class WorkerPool:
 
     def __init__(
         self,
+        *,
         queue_manager: QueueBackend,
         session_factory: Callable[[], Session],
+        admin_session_factory: Callable[[], Session],
         task_runner: TaskRunner,
         worker_count: int = 3,
         model_class: Optional[type] = None,
         adapter_factory: Optional[Callable] = None,
+        lease_registry: LeaseRegistryProtocol,
+        retry_policy: RetryPolicyProtocol,
+        process_id: str,
     ):
         self.queue_manager = queue_manager
         self.session_factory = session_factory
+        self.admin_session_factory = admin_session_factory
         self.task_runner = task_runner
         self.worker_count = worker_count
         self.model_class = model_class
         self.adapter_factory = adapter_factory
+        self.lease_registry = lease_registry
+        self.process_id = process_id
+        self.retry_policy = retry_policy
         self._workers: List[asyncio.Task] = []
         self._worker_instances: List[Worker] = []
 
@@ -33,10 +43,14 @@ class WorkerPool:
             worker = Worker(
                 queue_manager=self.queue_manager,
                 session_factory=self.session_factory,
+                admin_session_factory=self.admin_session_factory,
                 task_runner=self.task_runner,
                 worker_id=i,
                 model_class=self.model_class,
                 adapter_factory=self.adapter_factory,
+                lease_registry=self.lease_registry,
+                process_id=self.process_id,
+                retry_policy=self.retry_policy,
             )
             self._worker_instances.append(worker)
             task = asyncio.create_task(worker.run())

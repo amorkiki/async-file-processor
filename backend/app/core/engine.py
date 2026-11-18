@@ -2,8 +2,11 @@ import asyncio
 import os
 from typing import Optional
 from sqlalchemy.orm import Session
-from app.core.db import SessionLocal
+from app.core.db import SessionLocal, AdminSessionLocal
 from app.core.config import QUEUE_BACKEND
+from app.core.lease import get_lease_registry
+from app.core.runtime import PROCESS_ID
+from app.core.retry import RetryPolicy
 from app.models import Task
 from app.plugins.registry import get_runner
 from app.adapters.task_adapter import TaskAdapter
@@ -31,12 +34,21 @@ def get_queue_manager() -> QueueBackend:
     return _queue_manager
 
 
+def get_retry_policy() -> RetryPolicy:
+    return RetryPolicy()
+
+
 def create_worker_pool(worker_count: int = 3) -> WorkerPool:
     queue_manager = get_queue_manager()
+    retry_policy = get_retry_policy()
+    lease_registry = get_lease_registry()
 
     # 数据库 Session 工厂
     def session_factory() -> Session:
         return SessionLocal()
+
+    def admin_session_factory() -> Session:
+        return AdminSessionLocal()
 
     # 业务执行器适配器（将引擎调用转换为业务调用）
     async def task_runner_adapter(task: BaseTask, db: Session) -> None:
@@ -58,10 +70,14 @@ def create_worker_pool(worker_count: int = 3) -> WorkerPool:
     return WorkerPool(
         queue_manager=queue_manager,
         session_factory=session_factory,
+        admin_session_factory=admin_session_factory,
         task_runner=task_runner_adapter,
         worker_count=worker_count,
         model_class=Task,
         adapter_factory=adapter_factory,
+        lease_registry=lease_registry,
+        process_id=PROCESS_ID,
+        retry_policy=retry_policy,
     )
 
 
