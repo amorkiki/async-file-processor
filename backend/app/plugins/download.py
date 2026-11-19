@@ -64,3 +64,6 @@ async def run_download(task: Task, db: Session) -> None:
     task.result_path = str(local_path)
     db.commit()
     print(f"✅ 文件已下载到: {local_path}")
+
+
+PLUGIN = {"name": "download", "runner": run_download}

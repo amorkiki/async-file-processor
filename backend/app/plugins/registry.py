@@ -1,8 +1,6 @@
 from typing import Dict, Callable, Awaitable, Optional
 from sqlalchemy.orm import Session
-from app.models import Task, TaskType
-from app.plugins.download import run_download
-from app.plugins.process_ai import run_process
+from app.models import Task
 
 # 执行器类型：接收 Task 和 Session，返回 Awaitable[None]
 TaskRunnerFn = Callable[[Task, Session], Awaitable[None]]
@@ -10,17 +8,19 @@ TaskRunnerFn = Callable[[Task, Session], Awaitable[None]]
 
 class RunnerRegistry:
     def __init__(self):
-        self._runners: Dict[TaskType, TaskRunnerFn] = {}
+        self._runners: Dict[str, TaskRunnerFn] = {}
 
-    def register(self, task_type: TaskType, runner: TaskRunnerFn) -> None:
-        self._runners[task_type] = runner
-        print(f"📌 已注册执行器: {task_type.value}")
+    def register(self, name: str, runner: TaskRunnerFn) -> None:
+        if name in self._runners and self._runners[name] is not runner:
+            raise ValueError(f"插件名冲突: {name}")
+        self._runners[name] = runner
+        print(f"📌 已注册执行器: {name}")
 
-    def get(self, task_type: TaskType) -> Optional[TaskRunnerFn]:
-        return self._runners.get(task_type)
+    def get(self, name: str) -> Optional[TaskRunnerFn]:
+        return self._runners.get(name)
 
-    def has(self, task_type: TaskType) -> bool:
-        return task_type in self._runners
+    def has(self, name: str) -> bool:
+        return name in self._runners
 
     def list(self) -> list:
         return list(self._runners.keys())
@@ -35,12 +35,9 @@ def get_registry() -> RunnerRegistry:
     global _registry
     if _registry is None:
         _registry = RunnerRegistry()
-        # 自动注册默认执行器
-        _registry.register(TaskType.download, run_download)
-        _registry.register(TaskType.process, run_process)
     return _registry
 
 
-def get_runner(task_type: TaskType) -> Optional[TaskRunnerFn]:
+def get_runner(name: str) -> Optional[TaskRunnerFn]:
     """便捷方法：获取执行器"""
-    return get_registry().get(task_type)
+    return get_registry().get(name)

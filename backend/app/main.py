@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from app.routers import tasks, auth, admin
 from app.models import ErrorOut
 from app.core.engine import start_engine, stop_engine
-from app.plugins.registry import get_registry
+from app.plugins.discovery import discover_plugins
 from app.core.config import WORKER_COUNT, QUEUE_BACKEND
 from app.core.sqlstate import sqlstate_of, disposition, message_for
 
@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
     # 1. 建表已交给 Alembic：alembic upgrade head
 
     # 2. 注册业务执行器
-    get_registry()
+    discover_plugins()
     print("✅ 执行器注册完成")
 
     # 3. 启动引擎

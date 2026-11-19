@@ -73,11 +73,6 @@ class CurrentUser(BaseModel):
     role: str
 
 
-class TaskType(str, Enum):
-    download = "download"
-    process = "process"
-
-
 class TaskStatus(str, Enum):
     pending = "pending"
     running = "running"
@@ -87,7 +82,6 @@ class TaskStatus(str, Enum):
 
 
 status_values = [f"'{item.value}'" for item in TaskStatus]
-type_values = [f"'{item.value}'" for item in TaskType]
 
 
 class Task(SQLModel, table=True):
@@ -110,15 +104,11 @@ class Task(SQLModel, table=True):
             f"status IN ({','.join(status_values)})",
             name="ck_status_valid",
         ),
-        sa.CheckConstraint(
-            f"type IN ({','.join(type_values)})",
-            name="ck_type_valid",
-        ),
     )
     id: str = Field(
         default_factory=lambda: str(uuid4()), primary_key=True, nullable=False
     )
-    type: TaskType = Field(default=TaskType.download, nullable=False)
+    type: str = Field(nullable=False)
     source_name: Optional[str] = Field(default=None, nullable=True)
     params: dict = Field(
         sa_type=postgresql.JSONB(), default_factory=dict, nullable=False
@@ -149,14 +139,14 @@ class Task(SQLModel, table=True):
 
 
 class TaskCreate(BaseModel):
-    type: TaskType
+    type: str
     params: dict
 
 
 class TaskOut(BaseModel):
     id: str  # ← 从 Task 传进来，不是自己生成
     source_name: str | None = None
-    type: TaskType = TaskType.download
+    type: str
     status: TaskStatus = TaskStatus.pending
     progress: int
     message: str | None = None

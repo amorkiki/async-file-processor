@@ -12,6 +12,7 @@ from app.core.lease import (
     retry_loop,
 )
 from app.core.db import SessionLocal, AdminSessionLocal
+from app.plugins.discovery import discover_plugins
 
 logging.basicConfig(
     level=logging.INFO,
@@ -22,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 
 async def main() -> None:
+    # 0 注册业务执行器
+    discover_plugins()
+
     # ① start_engine()        → 起 N 个 worker 协程，开始消费队列
     # ② create_task(心跳)     → 起一个后台协程，周期性续租
     # ③ await stop.wait()     → 挂在这里，直到收到 SIGTERM / SIGINT

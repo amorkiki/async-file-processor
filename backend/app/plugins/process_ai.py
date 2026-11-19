@@ -170,3 +170,6 @@ async def run_process(task: Task, db: Session) -> None:
     task.result_path = str(result_path)
     db.commit()
     print(f"✅ 文件预处理完成: {result_path}")
+
+
+PLUGIN = {"name": "process", "runner": run_process}

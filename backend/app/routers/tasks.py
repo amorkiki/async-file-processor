@@ -17,6 +17,7 @@ from app.core.db import get_session
 from app.core.deps import get_current_user
 from app.core.engine import submit_task_to_queue, get_queue_manager
 from app.core.config import UPLOAD_DIR, QUEUE_MAX_LENGTH, RETRY_AFTER_SECONDS
+from app.plugins.discovery import get_registry
 from fastapi_async_lib.engine.state_machine import (
     create_task_state_machine,
     TransitionError,
@@ -38,7 +39,14 @@ async def submit_task(
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_session),
 ):
-    # 0. backpressure
+    # 0.0 未知任务类型拦截
+    if payload.type not in get_registry().list():
+        raise HTTPException(
+            status_code=422,
+            detail=f"未知任务类型: {payload.type}，可用: {sorted(get_registry().list())}",
+        )
+
+    # 0.5 backpressure
     queue_manager = get_queue_manager()
     try:
         backlog = await queue_manager.length()
@@ -51,6 +59,7 @@ async def submit_task(
             detail=f"队列已满，请约 {RETRY_AFTER_SECONDS} 秒后重试",
             headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
         )
+
     # 1. create Task
     source_name = payload.params.get("source_name")
     task = Task(
