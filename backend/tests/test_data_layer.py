@@ -3,11 +3,13 @@ import pytest
 from datetime import datetime
 from fastapi.testclient import TestClient
 from sqlmodel import create_engine, Session
-from sqlalchemy.exc import DataError
+from fastapi import HTTPException
 from app.models import Task
 from app.main import app
 from app.core.db import get_session
 from app.core.sqlstate import sqlstate_of
+from app.plugins.discovery import discover_plugins
+from app.routers.tasks import ensure_known_type
 
 
 # 1. 覆盖 get_session 依赖（让测试用的路由指向测试库）
@@ -71,22 +73,26 @@ def test_uncommitted_is_invisible_to_other_session(test_engine):
         db.rollback()
 
 
-# 非法枚举值：PG 会在【类型层】就拒，走不到 CheckConstraint
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"type": "invalid"},
-        {"type": "download", "status": "invalid_status"},
-    ],
-    ids=["bad_type", "bad_status"],
-)
-def test_enum_rejects_invalid_label(test_engine, payload):
-    with Session(test_engine) as db:
-        db.add(Task(params={}, **payload))
-        with pytest.raises(DataError) as exc_info:
-            db.commit()
+def test_unknown_type_rejected_at_entry():
+    """DB 不再拦类型 → 入口必须拦。"""
+    discover_plugins()
+    with pytest.raises(HTTPException) as ei:
+        ensure_known_type("bad_type")
+    assert ei.value.status_code == 422
 
-    assert sqlstate_of(exc_info.value) == "22P02"
+
+def test_type_column_is_varchar(test_engine):
+    """DB 不再拦类型：列已从 PG 枚举改成 varchar。"""
+    from sqlalchemy import text
+
+    with test_engine.connect() as c:
+        got = c.execute(
+            text(
+                "select data_type from information_schema.columns "
+                "where table_name='task' and column_name='type'"
+            )
+        ).scalar()
+    assert got == "character varying"
 
 
 # 插入 20 条数据（10 done / 10 pending）→

@@ -1,6 +1,6 @@
 import pytest
-from app.plugins.registry import get_registry, get_runner, RunnerRegistry
-from app.models import Task, TaskType
+from app.plugins.registry import get_registry, RunnerRegistry
+from app.models import Task
 
 
 async def mock_runner(task, db):
@@ -17,30 +17,30 @@ def test_register_and_get():
     """注册一个 runner 后，能通过 get 取回同一个函数对象"""
     registry = RunnerRegistry()
     # 注册
-    registry.register(TaskType.download, mock_runner)
+    registry.register("download", mock_runner, source="test")
     # 获取
-    retrieved = registry.get(TaskType.download)
+    retrieved = registry.get("download")
     # 验证是同一个函数
     assert retrieved is mock_runner
-    assert registry.has(TaskType.download) is True
+    assert registry.has("download") is True
 
 
 def test_get_unregistered_returns_none():
     registry = RunnerRegistry()
-    assert registry.get(TaskType.process) is None
-    assert registry.has(TaskType.process) is False
+    assert registry.get("process") is None
+    assert registry.has("process") is False
 
 
-def test_register_overwrite():
+def test_register_conflict_raises():
     registry = RunnerRegistry()
 
-    registry.register(TaskType.download, mock_runner)
-    assert registry.get(TaskType.download) is mock_runner
+    registry.register("download", mock_runner, source="test")
 
     # 覆盖注册
-    registry.register(TaskType.download, another_mock_runner)
-    assert registry.get(TaskType.download) is another_mock_runner
-    assert registry.get(TaskType.download) is not mock_runner
+    with pytest.raises(ValueError):
+        registry.register("download", another_mock_runner, source="test")
+
+    assert registry.get("download") is mock_runner
 
 
 def test_registry_singleton():
@@ -51,5 +51,12 @@ def test_registry_singleton():
     assert reg1 is reg2
 
     # 通过 reg1 注册，reg2 应该能看到
-    reg1.register(TaskType.download, mock_runner)
-    assert reg2.get(TaskType.download) is mock_runner
+    reg1.register("__test_singleton__", mock_runner, source="test")
+    assert reg2.get("__test_singleton__") is mock_runner
+
+
+def test_register_same_runner_twice_is_idempotent():
+    registry = RunnerRegistry()
+    registry.register("download", mock_runner, source="test")
+    registry.register("download", mock_runner, source="test")
+    assert registry.get("download") is mock_runner

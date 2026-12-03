@@ -1,14 +1,14 @@
 import pytest
 from unittest.mock import MagicMock
 from app.adapters.task_adapter import TaskAdapter
-from app.models import Task, TaskStatus, TaskType
+from app.models import Task, TaskStatus
 
 
 def test_task_adapter_property_mapping():
     """测试适配器能正确映射 Task 的属性"""
     task = Task(
         id="test-1",
-        type=TaskType.download,
+        type="download",
         params={"url": "http://example.com/file-1.pdf"},
         status=TaskStatus.pending,
         progress=0,
@@ -28,7 +28,7 @@ def test_task_adapter_property_mapping():
 def test_task_adapter_update_status():
     task = Task(
         id="test-2",
-        type=TaskType.download,
+        type="download",
         params={"url": "http://example.com/file-2.pdf"},
         status=TaskStatus.pending,
         progress=0,
@@ -48,7 +48,7 @@ def test_task_adapter_update_status():
 def test_task_adapter_update_progress():
     task = Task(
         id="test-3",
-        type=TaskType.process,
+        type="process",
         params={"url": "http://example.com/file-3.pdf"},
         status=TaskStatus.running,
         progress=0,
@@ -69,7 +69,7 @@ def test_task_adapter_get_raw_task():
     """测试 get_raw_task 能返回原始 Task 对象本身（同一个引用）"""
     task = Task(
         id="test-4",
-        type=TaskType.process,
+        type="process",
         params={"url": "http://example.com/file-4.pdf"},
         status=TaskStatus.running,
         progress=50,

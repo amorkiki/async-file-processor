@@ -40,11 +40,7 @@ async def submit_task(
     db: Session = Depends(get_session),
 ):
     # 0.0 未知任务类型拦截
-    if payload.type not in get_registry().list():
-        raise HTTPException(
-            status_code=422,
-            detail=f"未知任务类型: {payload.type}，可用: {sorted(get_registry().list())}",
-        )
+    ensure_known_type(payload.type)
 
     # 0.5 backpressure
     queue_manager = get_queue_manager()
@@ -231,3 +227,12 @@ async def upload_file(
 
     # 3. 返回绝对路径（前端将用它作为 file_path）
     return {"file_path": str(save_path.absolute())}
+
+
+def ensure_known_type(task_type: str) -> None:
+    known = get_registry().list()
+    if task_type not in known:
+        raise HTTPException(
+            status_code=422,
+            detail=f"未知任务类型: {task_type}，可用: {sorted(known)}",
+        )

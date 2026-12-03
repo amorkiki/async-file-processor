@@ -9,12 +9,16 @@ TaskRunnerFn = Callable[[Task, Session], Awaitable[None]]
 class RunnerRegistry:
     def __init__(self):
         self._runners: Dict[str, TaskRunnerFn] = {}
+        self._sources: dict[str, str] = {}
 
-    def register(self, name: str, runner: TaskRunnerFn) -> None:
+    def register(
+        self, name: str, runner: TaskRunnerFn, source: str = "unknown"
+    ) -> None:
         if name in self._runners and self._runners[name] is not runner:
             raise ValueError(f"插件名冲突: {name}")
         self._runners[name] = runner
-        print(f"📌 已注册执行器: {name}")
+        self._sources[name] = source
+        print(f"📌 已注册执行器: {name}（来自 {source}）")
 
     def get(self, name: str) -> Optional[TaskRunnerFn]:
         return self._runners.get(name)

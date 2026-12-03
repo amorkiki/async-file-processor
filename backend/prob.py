@@ -2,7 +2,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
 from app.core.db import SessionLocal
-from app.models import Task, TaskType
+from app.models import Task
 
 logging.basicConfig()
 logging.getLogger("sqlalchemy.engine").setLevel(logging.INFO)
@@ -15,7 +15,7 @@ with SessionLocal() as s:
     if seed is None:
         seed = Task(
             id=SEED_ID,
-            type=TaskType.download,  # 取值域只有 download / process
+            type="download",  # 取值域只有 download / process
             source_name="probe.pdf",  # 「文件是什么」记在这
             params={"format": "docx"},
         )
