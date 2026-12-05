@@ -1,9 +1,8 @@
 # auth.py
-import bcrypt
-import jwt
+import bcrypt, jwt, json
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, select, update
 from datetime import datetime, timezone, timedelta
 from app.core.config import JWT_SECRET, JWT_ALGORITHM, JWT_EXPIRE_MINUTES
 from app.models import (
@@ -14,11 +13,14 @@ from app.models import (
     LoginIn,
     TokenOut,
     CurrentUser,
+    ChangePwd,
 )
 from app.core.db import get_session
 from app.core.security import validate_password_strength
 from app.core.sqlstate import sqlstate_of
 from app.core.deps import get_current_user
+from app.core.redis_client import get_redis
+from app.core.cache_keys import _me_key
 
 DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=12)).decode()
 
@@ -90,6 +92,31 @@ async def login(payload: LoginIn, db: Session = Depends(get_session)) -> TokenOu
     return TokenOut(access_token=token)
 
 
+@router.post(
+    "/change-password",
+    status_code=200,
+    summary="修改密码",
+    responses={400: {"model": ErrorOut, "description": "旧密码不正确"}},
+)
+async def change_pwd(
+    payload: ChangePwd,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_session),
+):
+    row = db.get(User, user.sub)
+    if row is None or not bcrypt.checkpw(
+        payload.old_password.encode(), row.password_hash.encode()
+    ):
+        raise HTTPException(status_code=400, detail="旧密码不正确")
+
+    new_hash = bcrypt.hashpw(
+        payload.new_password.encode(), bcrypt.gensalt(rounds=12)
+    ).decode()
+
+    db.execute(update(User).where(User.id == row.id).values(password_hash=new_hash))
+    db.commit()
+
+
 @router.get(
     "/me",
     status_code=200,
@@ -97,5 +124,29 @@ async def login(payload: LoginIn, db: Session = Depends(get_session)) -> TokenOu
     summary="我的",
     description="查看当前用户",
 )
-async def me(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
-    return user
+async def me(
+    user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_session)
+) -> CurrentUser:
+    cached = await _get_cached_user(user.sub)
+    if cached:
+        return cached
+    else:
+        row = db.get(User, user.sub)
+        if row is None:
+            raise HTTPException(status_code=404, detail="用户不存在")
+
+        await _cache_user(row)
+    return CurrentUser(sub=row.id, tenant_id=row.tenant_id, role=row.role)
+
+
+async def _cache_user(user: User) -> None:
+    await get_redis().set(
+        _me_key(user.id),
+        json.dumps({"sub": user.id, "tenant_id": user.tenant_id, "role": user.role}),
+        ex=1800,
+    )
+
+
+async def _get_cached_user(user_id: str) -> dict | None:
+    raw = await get_redis().get(_me_key(user_id))
+    return json.loads(raw) if raw else None

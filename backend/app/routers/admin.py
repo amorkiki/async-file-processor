@@ -1,15 +1,21 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select, func
+from sqlalchemy import update, delete
+from typing import Literal
 from app.models import (
     Task,
     CurrentUser,
+    User,
     AdminTaskListResponse,
     AdminTaskOut,
     TaskStatus,
     ErrorOut,
+    RoleIn,
 )
 from app.core.db import get_admin_session
 from app.core.deps import require_role
+from app.core.redis_client import get_redis
+from app.core.cache_keys import _me_key
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -62,3 +68,46 @@ def list_all_tasks(
         size=size,
         pages=(total + size - 1) // size,
     )
+
+
+@router.patch(
+    "/users/{user_id}/role",
+    status_code=200,
+    description="更新用户角色",
+    responses={
+        422: {"model": ErrorOut, "description": "role是非法值"},
+        404: {"model": ErrorOut, "description": "user 不存在"},
+    },
+)
+async def update_user_role(
+    user_id: str,
+    body: RoleIn,
+    admin: CurrentUser = Depends(require_role("admin")),
+    db: Session = Depends(get_admin_session),
+):
+    if db.get(User, user_id) is None:
+        raise HTTPException(status_code=404, detail="user not found")
+
+    db.execute(update(User).where(User.id == user_id).values(role=body.role))
+    db.commit()
+    await get_redis().delete(_me_key(user_id))
+
+
+@router.delete(
+    "/users/{user_id}",
+    status_code=204,
+    summary="删除用户",
+    responses={404: {"model": ErrorOut, "description": "user 不存在"}},
+)
+async def delete_user(
+    user_id: str,
+    admin: CurrentUser = Depends(require_role("admin")),
+    db: Session = Depends(get_admin_session),
+):
+    if db.get(User, user_id) is None:
+        raise HTTPException(status_code=404, detail="user not found")
+
+    db.execute(delete(User).where(User.id == user_id))
+    db.commit()
+
+    await get_redis().delete(_me_key(user_id))

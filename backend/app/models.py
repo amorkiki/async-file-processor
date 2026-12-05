@@ -1,5 +1,5 @@
 # models.py
-from typing import Optional
+from typing import Optional, Literal
 from pydantic import BaseModel, EmailStr
 from sqlmodel import SQLModel, Field
 import sqlalchemy as sa
@@ -62,6 +62,11 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1)
 
 
+class ChangePwd(BaseModel):
+    old_password: str = Field(min_length=1)
+    new_password: str = Field(min_length=8, max_length=72)
+
+
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -71,6 +76,10 @@ class CurrentUser(BaseModel):
     sub: str
     tenant_id: str
     role: str
+
+
+class RoleIn(BaseModel):
+    role: Literal["admin", "member"]
 
 
 class TaskStatus(str, Enum):
