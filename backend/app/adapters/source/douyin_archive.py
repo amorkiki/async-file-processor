@@ -15,6 +15,7 @@ MAPPED_KEYS = [
     "url",
     "author",
     "stats",
+    "published_at",
 ]
 
 
@@ -84,5 +85,6 @@ class DouyinArchiveAdapter:
                 "share": s.get("shareCount"),
                 "collect": s.get("collectCount"),
             },
+            "published_at": raw.get("publishedAt"),
             "extra": {k: v for k, v in raw.items() if k not in MAPPED_KEYS},
         }

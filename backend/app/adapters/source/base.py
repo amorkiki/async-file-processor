@@ -1,4 +1,3 @@
-import json
 from pydantic import BaseModel, Field
 from typing import Protocol, Literal
 from datetime import datetime
