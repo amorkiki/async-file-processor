@@ -109,6 +109,13 @@ class Task(SQLModel, table=True):
                 "status = 'pending' AND next_retry_at IS NOT NULL"
             ),
         ),
+        sa.Index(
+            "ix_task_idem",
+            "tenant_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=sa.text("idempotency_key IS NOT NULL"),
+        ),
         sa.CheckConstraint(
             f"status IN ({','.join(status_values)})",
             name="ck_status_valid",
@@ -145,6 +152,7 @@ class Task(SQLModel, table=True):
     next_retry_at: datetime | None = Field(
         default=None, sa_type=sa.DateTime(timezone=True), nullable=True
     )
+    idempotency_key: str | None = Field(default=None, nullable=True)
 
 
 class TaskCreate(BaseModel):

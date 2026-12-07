@@ -1,8 +1,9 @@
 # tasks.py
 import shutil
 import logging
-from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, File, UploadFile, Header
 from sqlmodel import Session, select, func
+from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
 from app.models import (
     Task,
@@ -17,6 +18,8 @@ from app.core.db import get_session
 from app.core.deps import get_current_user
 from app.core.engine import submit_task_to_queue, get_queue_manager
 from app.core.config import UPLOAD_DIR, QUEUE_MAX_LENGTH, RETRY_AFTER_SECONDS
+from app.core.sqlstate import sqlstate_of
+from app.core.ratelimit import allow
 from app.plugins.discovery import get_registry
 from fastapi_async_lib.engine.state_machine import (
     create_task_state_machine,
@@ -32,17 +35,44 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
     status_code=202,
     summary="提交任务",
     description="提交一个异步任务（download 或 process）。任务进入队列后由后台 worker 执行，立即返回 task_id（202），不等待执行完成。",
-    responses={422: {"model": ErrorOut, "description": "参数校验失败（非法 type 等）"}},
+    responses={
+        422: {"model": ErrorOut, "description": "参数校验失败（非法 type 等）"},
+        409: {"model": ErrorOut, "description": "同一 Idempotency-Key 对应不同请求"},
+        429: {"model": ErrorOut, "description": "请求限流"},
+    },
 )
 async def submit_task(
     payload: TaskCreate,
     user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_session),
+    idem_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    # 0.0 未知任务类型拦截
+    # 0.0 idem_key幂等性
+    if idem_key:
+        exist = db.execute(
+            select(Task).where(
+                Task.tenant_id == user.tenant_id, Task.idempotency_key == idem_key
+            )
+        ).scalar_one_or_none()
+        if exist:
+            if exist.type != payload.type or exist.params != payload.params:
+                raise HTTPException(
+                    status_code=409, detail="同一 Idempotency-Key 对应不同请求"
+                )
+            return {"task_id": exist.id}
+
+    # 0.1 白名单--拦截未知任务类型
     ensure_known_type(payload.type)
 
-    # 0.5 backpressure
+    # 0.2 限流rate limit
+    if not await allow(user.tenant_id):
+        raise HTTPException(
+            status_code=429,
+            detail="请求过于频繁，请稍后再试",
+            headers={"Retry-After": "1"},
+        )
+
+    # 0.3 backpressure
     queue_manager = get_queue_manager()
     try:
         backlog = await queue_manager.length()
@@ -63,13 +93,31 @@ async def submit_task(
         params=payload.params,
         source_name=source_name,
         tenant_id=user.tenant_id,
+        idempotency_key=idem_key,
     )
+
     # 2. 持久化到数据库
     db.add(task)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:  # 兜底 0.：并发双投
+        db.rollback()
+        if sqlstate_of(exc) != "23505" or not idem_key:
+            raise
+        exist = db.execute(
+            select(Task).where(
+                Task.tenant_id == user.tenant_id, Task.idempotency_key == idem_key
+            )
+        ).scalar_one_or_none()
+        if exist is None:
+            raise
+        return {"task_id": exist.id}
+
     db.refresh(task)
+
     # 3. 放入队列（引擎会异步处理）
     submit_task_to_queue(task)
+
     # 4. return task_id
     return {"task_id": task.id}
 
