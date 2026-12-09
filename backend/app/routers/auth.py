@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select, update
 from datetime import datetime, timezone, timedelta
-from app.core.config import JWT_SECRET, JWT_ALGORITHM, JWT_EXPIRE_MINUTES
+from app.core.config import JWT_SECRET, JWT_ALGORITHM, JWT_EXPIRE_MINUTES, CACHE_TTL
 from app.models import (
     Tenant,
     User,
@@ -20,7 +20,7 @@ from app.core.security import validate_password_strength
 from app.core.sqlstate import sqlstate_of
 from app.core.deps import get_current_user
 from app.core.redis_client import get_redis
-from app.core.cache_keys import _me_key
+from app.core.cache_keys import me_key
 
 DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=12)).decode()
 
@@ -142,11 +142,11 @@ async def me(
 async def _cache_user(user: User) -> None:
     try:
         await get_redis().set(
-            _me_key(user.id),
+            me_key(user.id),
             json.dumps(
                 {"sub": user.id, "tenant_id": user.tenant_id, "role": user.role}
             ),
-            ex=1800,
+            ex=CACHE_TTL,
         )
     except Exception as exc:
         logger.warning("缓存降级：写失败，忽略（%s）", exc)
@@ -155,7 +155,7 @@ async def _cache_user(user: User) -> None:
 
 async def _get_cached_user(user_id: str) -> dict | None:
     try:
-        raw = await get_redis().get(_me_key(user_id))
+        raw = await get_redis().get(me_key(user_id))
     except Exception as exc:
         logger.warning("缓存降级：读失败，直接查库（%s）", exc)
         return None

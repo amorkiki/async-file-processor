@@ -15,7 +15,7 @@ from app.models import (
 from app.core.db import get_admin_session
 from app.core.deps import require_role
 from app.core.redis_client import get_redis
-from app.core.cache_keys import _me_key
+from app.core.cache_keys import me_key
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -90,7 +90,7 @@ async def update_user_role(
 
     db.execute(update(User).where(User.id == user_id).values(role=body.role))
     db.commit()
-    await get_redis().delete(_me_key(user_id))
+    await get_redis().delete(me_key(user_id))
 
 
 @router.delete(
@@ -110,4 +110,4 @@ async def delete_user(
     db.execute(delete(User).where(User.id == user_id))
     db.commit()
 
-    await get_redis().delete(_me_key(user_id))
+    await get_redis().delete(me_key(user_id))

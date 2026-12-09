@@ -84,3 +84,5 @@ QUEUE_MAX_LENGTH = _read_int_env(
 RETRY_AFTER_SECONDS = _read_int_env(
     "RETRY_AFTER_SECONDS", 60, min_value=1, max_value=600
 )
+
+CACHE_TTL = int(1800)
