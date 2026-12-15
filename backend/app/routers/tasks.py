@@ -47,44 +47,13 @@ async def submit_task(
     db: Session = Depends(get_session),
     idem_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    # 0.0 idem_key幂等性
-    if idem_key:
-        exist = db.execute(
-            select(Task).where(
-                Task.tenant_id == user.tenant_id, Task.idempotency_key == idem_key
-            )
-        ).scalar_one_or_none()
-        if exist:
-            if exist.type != payload.type or exist.params != payload.params:
-                raise HTTPException(
-                    status_code=409, detail="同一 Idempotency-Key 对应不同请求"
-                )
-            return {"task_id": exist.id}
-
-    # 0.1 白名单--拦截未知任务类型
+    # 0.检查管线： 幂等快路径 → 白名单 → 限流 → 闸门
+    early = await check_idem_key(db, user.tenant_id, payload, idem_key)
+    if early:
+        return early
     ensure_known_type(payload.type)
-
-    # 0.2 限流rate limit
-    if not await allow(user.tenant_id):
-        raise HTTPException(
-            status_code=429,
-            detail="请求过于频繁，请稍后再试",
-            headers={"Retry-After": "1"},
-        )
-
-    # 0.3 backpressure
-    queue_manager = get_queue_manager()
-    try:
-        backlog = await queue_manager.length()
-    except Exception:
-        logger.exception("读取队列长度失败，按 fail-closed 拒绝")
-        raise HTTPException(status_code=503, detail="队列状态未知，请稍后重试")
-    if backlog >= QUEUE_MAX_LENGTH:
-        raise HTTPException(
-            status_code=429,
-            detail=f"队列已满，请约 {RETRY_AFTER_SECONDS} 秒后重试",
-            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
-        )
+    await check_rate_limit(user)
+    await task_backpressure()
 
     # 1. create Task
     source_name = payload.params.get("source_name")
@@ -283,4 +252,49 @@ def ensure_known_type(task_type: str) -> None:
         raise HTTPException(
             status_code=422,
             detail=f"未知任务类型: {task_type}，可用: {sorted(known)}",
+        )
+
+
+async def check_idem_key(
+    db, tenant_id: str, payload: TaskCreate, idem_key: str | None = None
+) -> dict | None:
+    if idem_key:
+        exist = db.execute(
+            select(Task).where(
+                Task.tenant_id == tenant_id, Task.idempotency_key == idem_key
+            )
+        ).scalar_one_or_none()
+        if exist:
+            if exist.type != payload.type or exist.params != payload.params:
+                raise HTTPException(
+                    status_code=409, detail="同一 Idempotency-Key 对应不同请求"
+                )
+            return {"task_id": exist.id}
+    else:
+        return None
+
+
+async def check_rate_limit(
+    user: CurrentUser = Depends(get_current_user),
+):
+    if not await allow(user.tenant_id):
+        raise HTTPException(
+            status_code=429,
+            detail="请求过于频繁，请稍后再试",
+            headers={"Retry-After": "1"},
+        )
+
+
+async def task_backpressure():
+    queue_manager = get_queue_manager()
+    try:
+        backlog = await queue_manager.length()
+    except Exception:
+        logger.exception("读取队列长度失败，按 fail-closed 拒绝")
+        raise HTTPException(status_code=503, detail="队列状态未知，请稍后重试")
+    if backlog >= QUEUE_MAX_LENGTH:
+        raise HTTPException(
+            status_code=429,
+            detail=f"队列已满，请约 {RETRY_AFTER_SECONDS} 秒后重试",
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
         )

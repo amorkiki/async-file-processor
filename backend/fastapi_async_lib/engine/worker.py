@@ -76,7 +76,7 @@ class Worker(Generic[T]):
                 await asyncio.sleep(0.5)
                 continue
 
-            # 成功取出任务，并确保无论任务处理成功与否，都调用 task_done()
+            # 成功取出任务，并确保无论任务处理成功与否，finally都调用 task_done()
             try:
                 # ---------- 2. 创建独立的数据库会话 ----------
                 db = self.session_factory()
@@ -87,7 +87,7 @@ class Worker(Generic[T]):
                     if db_task is None:
                         continue
 
-                    # ---------- 5. 执行业务逻辑 ----------
+                    # ---------- 4. 执行业务逻辑 ----------
                     try:
                         await self._execute(db, db_task, memory_task)
                     finally:
@@ -99,6 +99,9 @@ class Worker(Generic[T]):
 
         logger.info(f"🟥 Worker {self.worker_id} 已退出")
 
+    def stop(self) -> None:
+        self._running = False
+
     def _get_task_from_db(self, db: Session, task_id: str) -> Optional[T]:
         if self.model_class is None:
             raise RuntimeError("Worker 未注入 model_class")
@@ -109,10 +112,7 @@ class Worker(Generic[T]):
             return self.adapter_factory(db_task, db)
         return db_task
 
-    def stop(self) -> None:
-        self._running = False
-
-    def _claim(self, db, memory_task):
+    def _claim(self, db, memory_task) -> Optional[T]:
         lease_token = f"{self.process_id}:{self.worker_id}:{uuid4().hex[:8]}"
         # ---------- 1. 从数据库获取最新任务 ----------
         db_task = self._get_task_from_db(db, memory_task.id)
@@ -142,6 +142,7 @@ class Worker(Generic[T]):
                 f"⚠️ Worker {self.worker_id}: 任务 {memory_task.id} "
                 f"无法从 {current_status} 转为 running（原因: {e}），跳过执行"
             )
+            # 只有当前状态是 pending 才应该记为 failed（防御性兜底）; 若当前状态是 cancelled/done/failed，保留原状态
             if current_status == BaseTaskStatus.pending.value:
                 db_task.update_status(BaseTaskStatus.failed, f"启动时状态异常: {e}")
                 db.commit()
