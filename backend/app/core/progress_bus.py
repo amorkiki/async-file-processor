@@ -1,4 +1,5 @@
 import asyncio, logging
+from datetime import datetime, timezone
 from collections import defaultdict
 from sqlalchemy import select
 from app.core.db import AdminSessionLocal
@@ -11,6 +12,7 @@ _subs: dict[str, set[asyncio.Queue]] = defaultdict(set)
 _last: dict[str, dict] = (
     {}
 )  # 上一轮活跃集快照：id -> {tenant_id,status,progress,message}
+_last_ts: datetime | None = None
 
 
 def register(tenant_id: str) -> asyncio.Queue:
@@ -38,15 +40,26 @@ def _fanout(tenant_id: str, payload: dict) -> None:
 
 
 def _payload(task_id: str, snap: dict) -> dict:
-    return {"task_id": task_id, **snap}
+    return {
+        "task_id": task_id,
+        "tenant_id": snap["tenant_id"],
+        "status": snap["status"],
+        "progress": snap["progress"],
+        "message": snap["message"],
+    }
 
 
-async def _query_active() -> dict[str, dict]:
+async def _query_changed(since: datetime) -> dict[str, dict]:
     with AdminSessionLocal() as db:
         rows = db.execute(
             select(
-                Task.id, Task.tenant_id, Task.status, Task.progress, Task.message
-            ).where(Task.status.in_([TaskStatus.pending, TaskStatus.running]))
+                Task.id,
+                Task.tenant_id,
+                Task.status,
+                Task.progress,
+                Task.message,
+                Task.updated_at,
+            ).where(Task.updated_at >= since)
         ).all()
 
     return {
@@ -55,25 +68,7 @@ async def _query_active() -> dict[str, dict]:
             "status": r.status.value,
             "progress": r.progress,
             "message": r.message,
-        }
-        for r in rows
-    }
-
-
-async def _query_ids(ids: list[str]) -> dict[str, dict]:
-    with AdminSessionLocal() as db:
-        rows = db.execute(
-            select(
-                Task.id, Task.tenant_id, Task.status, Task.progress, Task.message
-            ).where(Task.id.in_(ids))
-        )
-
-    return {
-        r.id: {
-            "tenant_id": r.tenant_id,
-            "status": r.status.value,
-            "progress": r.progress,
-            "message": r.message,
+            "updated_at": r.updated_at,
         }
         for r in rows
     }
@@ -81,17 +76,17 @@ async def _query_ids(ids: list[str]) -> dict[str, dict]:
 
 # 轮询器
 async def _one_round():
-    cur = await _query_active()
-    for (
-        tid,
-        snap,
-    ) in cur.items():
-        if _last.get(tid) != snap:
+    global _last_ts
+    if _last_ts is None:
+        _last_ts = datetime.now(timezone.utc)
+        return
+
+    cur = await _query_changed(_last_ts)
+    for tid, snap in cur.items():
+        if _last.get(tid) != snap:  # 与上一轮快照去重（>= 会重复看到边界行）
             _fanout(snap["tenant_id"], _payload(tid, snap))
-    gone = [tid for tid in _last if tid not in cur]
-    if gone:
-        for tid, snap in (await _query_ids(gone)).items():
-            _fanout(snap["tenant_id"], _payload(tid, snap))
+        if snap["updated_at"] > _last_ts:
+            _last_ts = snap["updated_at"]
     _last.clear()
     _last.update(cur)
 

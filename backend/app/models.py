@@ -142,6 +142,7 @@ class Task(SQLModel, table=True):
         default_factory=lambda: datetime.now(timezone.utc),
         sa_type=sa.DateTime(timezone=True),
         nullable=False,
+        sa_column_kwargs={"onupdate": sa.func.now()},
     )
     tenant_id: str = Field(foreign_key="tenant.id", nullable=False, index=True)
     expire_at: datetime | None = Field(
