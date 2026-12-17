@@ -7,7 +7,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import type { TaskOut } from "@/api/types"
+import type { TaskOut } from "@/api/schema"
 
 interface TaskItemProps {
   task: TaskOut

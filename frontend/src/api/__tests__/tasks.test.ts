@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import client from '@/api/client'
+import { client } from '@/api/client'
 import { createTask, fetchTasks, fetchTaskById, cancelTask } from '@/api/tasks'
 
 // 模拟 client

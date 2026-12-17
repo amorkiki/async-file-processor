@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import TaskList from '../TaskList'
-import type { TaskOut } from '@/api/types'
+import type { TaskOut } from '@/api/schema'
 
 vi.mock('@/components/TaskItem', () => ({
   default: ({ task }: any) => <div data-testid="task-item">{task.source_name}</div>,

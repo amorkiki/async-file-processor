@@ -4,7 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import TaskForm from '../TaskForm'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import client from '@/api/client'
+import { client } from '@/api/client'
 
 vi.mock('@/api/client', () => ({
   default: {

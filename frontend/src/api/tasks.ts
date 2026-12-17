@@ -1,5 +1,5 @@
-import client from "@/api/client";
-import { type TaskCreate, type TaskOut, type TaskListResponse, type TaskStatus } from "@/api/types";
+import { client } from "@/api/client";
+import { type TaskCreate, type TaskOut, type TaskListResponse, type TaskStatus } from "@/api/schema";
 
 export const createTask = async (data: TaskCreate): Promise<{ task_id: string }> => {
   const response = await client.post('/tasks/', data);

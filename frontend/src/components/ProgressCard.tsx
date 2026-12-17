@@ -2,7 +2,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress";
 import CancelTaskButton from "@/components/CancelTaskButton"
 
-import type { TaskOut } from "@/api/types";
+import type { TaskOut } from "@/api/schema";
 
 interface ProgressCardProps {
   activeTask: TaskOut;

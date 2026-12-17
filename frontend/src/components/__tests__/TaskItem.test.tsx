@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import TaskItem from '../TaskItem'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import type { TaskOut } from '@/api/types'
+import type { TaskOut } from '@/api/schema'
 
 vi.mock('@/components/CancelTaskButton', () => ({
   default: ({ taskId, onCancel }: any) => (

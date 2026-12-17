@@ -1,6 +1,6 @@
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card"
 import TaskItem from '@/components/TaskItem';
-import type { TaskOut } from '@/api/types';
+import type { TaskOut } from '@/api/schema';
 
 interface TaskListProps {
   tasks: TaskOut[];

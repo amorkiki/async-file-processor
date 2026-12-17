@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import type { SubmitEvent } from "react"
 import { CircleX, FolderSearch, File, CircleCheckBig, Loader } from "lucide-react";
 import { toast } from 'sonner';
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card"
@@ -11,11 +12,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import type { TaskType } from "@/api/types"
-import client from "@/api/client";
+import { client } from "@/api/client";
 
 interface TaskFormProps {
-  onSubmit: (data: { type: TaskType; params: { url?: string; file_path?: string } }) => void;
+  onSubmit: (data: { type: string; params: { url?: string; file_path?: string } }) => void;
   loading: boolean;
 }
 
@@ -23,14 +23,12 @@ function TaskForm({ onSubmit, loading }: TaskFormProps) {
   const [filePath, setFilePath] = useState('');
   const [url, setUrl] = useState('')
   const [fileName, setFileName] = useState('');
-  const [type, setType] = useState<TaskType>('download');
+  const [type, setType] = useState<string>('download');
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isDownload = type === 'download';
 
-  const handleTypeChange = (val: string) => {
-    setType(val as TaskType);
-  }
+  const handleTypeChange = (val: string) => setType(val);
 
   const handleUploadClick = () => {
     fileInputRef.current?.click();
@@ -72,7 +70,7 @@ function TaskForm({ onSubmit, loading }: TaskFormProps) {
     }
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     let params = {}
     if (isDownload && url.trim()) {
