@@ -1,7 +1,7 @@
 # tasks.py
-import shutil
-import logging
+import shutil, logging, asyncio, json
 from fastapi import APIRouter, Depends, HTTPException, File, UploadFile, Header
+from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select, func
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
@@ -20,6 +20,7 @@ from app.core.engine import submit_task_to_queue, get_queue_manager
 from app.core.config import UPLOAD_DIR, QUEUE_MAX_LENGTH, RETRY_AFTER_SECONDS
 from app.core.sqlstate import sqlstate_of
 from app.core.ratelimit import allow
+from app.core.progress_bus import register, unregister
 from app.plugins.discovery import get_registry
 from fastapi_async_lib.engine.state_machine import (
     create_task_state_machine,
@@ -28,6 +29,31 @@ from fastapi_async_lib.engine.state_machine import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+@router.get("/events", summary="返回SSE长连接", responses={401: {"model": ErrorOut}})
+async def task_events(
+    user: CurrentUser = Depends(get_current_user),
+) -> StreamingResponse:
+
+    async def gen():
+        q = register(user.tenant_id)
+
+        try:
+            while True:
+                try:
+                    payload = await asyncio.wait_for(q.get(), timeout=15)
+                    yield f"event: progress\ndata: {json.dumps(payload)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+        finally:
+            unregister(user.tenant_id, q)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post(
