@@ -11,7 +11,8 @@ import type { TaskOut } from "@/api/schema"
 
 interface TaskItemProps {
   task: TaskOut
-  onCancel: () => void
+  onCancel: (taskId: string) => Promise<void>
+  cancellingIds: Set<string>
 }
 
 const statusConfig = {
@@ -22,10 +23,12 @@ const statusConfig = {
   cancelled: { label: '已取消', variant: 'secondary' },
 };
 
-function TaskItem({ task, onCancel }: TaskItemProps) {
+function TaskItem({ task, onCancel, cancellingIds }: TaskItemProps) {
   const { id, type, status, progress, message, created_at, source_name } = task;
   const config = statusConfig[status] || statusConfig.pending;
   const isActive = status === 'pending' || status === 'running';
+  const cancelling = cancellingIds.has(task.id)
+
 
   return (
     <div className="border rounded-lg p-4 space-y-3 hover:bg-muted/30 transition-colors">
@@ -68,9 +71,9 @@ function TaskItem({ task, onCancel }: TaskItemProps) {
       </div>
 
       {/* 第三行：状态消息（如果有） */}
-      {message && (
+      {(message || cancelling) && (
         <p className="text-xs text-muted-foreground truncate">
-          {message}
+          {cancelling ? '正在取消任务…' : message}
         </p>
 
       )}
@@ -81,6 +84,8 @@ function TaskItem({ task, onCancel }: TaskItemProps) {
           <CancelTaskButton
             taskId={id}
             onCancel={onCancel}
+            cancelling={cancelling}
+            canCancel={isActive}
             size="sm"
           />
         </div>

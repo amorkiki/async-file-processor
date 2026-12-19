@@ -4,11 +4,12 @@ import type { TaskOut } from '@/api/schema';
 
 interface TaskListProps {
   tasks: TaskOut[];
-  onCancel: () => void;
+  onCancel: (taskId: string) => Promise<void>;
+  cancellingIds: Set<string>
 }
 
 
-function TaskList({ tasks, onCancel }: TaskListProps) {
+function TaskList({ tasks, onCancel, cancellingIds }: TaskListProps) {
 
   return (
     <Card className="max-h-[500px]">
@@ -18,7 +19,7 @@ function TaskList({ tasks, onCancel }: TaskListProps) {
       <CardContent className="space-y-2 h-full overflow-y-auto">
         {tasks.length === 0 ? (<p className="text-center text-muted-foreground">暂无任务</p>) : (
           tasks.map(task => (
-            <TaskItem key={task.id} task={task} onCancel={onCancel}></TaskItem>
+            <TaskItem key={task.id} task={task} onCancel={onCancel} cancellingIds={cancellingIds}></TaskItem>
           ))
         )}
       </CardContent>

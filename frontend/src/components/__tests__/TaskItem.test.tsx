@@ -14,6 +14,7 @@ vi.mock('@/components/CancelTaskButton', () => ({
 
 describe('TaskItem', () => {
   const mockOnCancel = vi.fn()
+  const cancellingIds = new Set("123")
   const mockTask: TaskOut = {
     id: '123',
     type: 'process',
@@ -26,7 +27,7 @@ describe('TaskItem', () => {
 
   it('should display File Name, Type, Status,Create Time', () => {
     // act
-    render(<TooltipProvider><TaskItem task={mockTask} onCancel={mockOnCancel} /></TooltipProvider>);
+    render(<TooltipProvider><TaskItem task={mockTask} onCancel={mockOnCancel} cancellingIds={cancellingIds} /></TooltipProvider>);
 
     // expect
     expect(screen.getByText('test.txt')).toBeInTheDocument();
@@ -37,7 +38,7 @@ describe('TaskItem', () => {
 
   it('should display progress', () => {
     // act
-    render(<TooltipProvider><TaskItem task={mockTask} onCancel={mockOnCancel} /></TooltipProvider>);
+    render(<TooltipProvider><TaskItem task={mockTask} onCancel={mockOnCancel} cancellingIds={cancellingIds} /></TooltipProvider>);
 
     // expect
     expect(screen.getByText('50%')).toBeInTheDocument();
@@ -45,30 +46,30 @@ describe('TaskItem', () => {
 
   it('shoud show cancel button when status is pening or running', () => {
     // act
-    const { rerender } = render(<TooltipProvider><TaskItem task={mockTask} onCancel={mockOnCancel} /></TooltipProvider>);
+    const { rerender } = render(<TooltipProvider><TaskItem task={mockTask} onCancel={mockOnCancel} cancellingIds={cancellingIds} /></TooltipProvider>);
     // expect
     expect(screen.getByTestId('mock-cancel-btn')).toBeInTheDocument();
 
     // act
-    rerender(<TooltipProvider><TaskItem task={{ ...mockTask, status: 'done' }} onCancel={mockOnCancel} /></TooltipProvider>);
+    rerender(<TooltipProvider><TaskItem task={{ ...mockTask, status: 'done' }} onCancel={mockOnCancel} cancellingIds={cancellingIds} /></TooltipProvider>);
     // expect
     expect(screen.queryByTestId('mock-cancel-btn')).not.toBeInTheDocument();
 
     // act
-    rerender(<TooltipProvider><TaskItem task={{ ...mockTask, status: 'running' }} onCancel={mockOnCancel} /></TooltipProvider>);
+    rerender(<TooltipProvider><TaskItem task={{ ...mockTask, status: 'running' }} onCancel={mockOnCancel} cancellingIds={cancellingIds} /></TooltipProvider>);
     // expect
     expect(screen.getByTestId('mock-cancel-btn')).toBeInTheDocument();
   })
 
   it('should display message when has', () => {
     // act
-    const { rerender } = render(<TooltipProvider><TaskItem task={mockTask} onCancel={mockOnCancel} /></TooltipProvider>);
+    const { rerender } = render(<TooltipProvider><TaskItem task={mockTask} onCancel={mockOnCancel} cancellingIds={cancellingIds} /></TooltipProvider>);
 
     // expect
     expect(screen.getByText('Processing...')).toBeInTheDocument();
 
     // act
-    rerender(<TooltipProvider><TaskItem task={{ ...mockTask, message: '' }} onCancel={mockOnCancel} /></TooltipProvider>)
+    rerender(<TooltipProvider><TaskItem task={{ ...mockTask, message: '' }} onCancel={mockOnCancel} cancellingIds={cancellingIds} /></TooltipProvider>)
 
     // expect
     expect(screen.queryByText('Processing...')).not.toBeInTheDocument();

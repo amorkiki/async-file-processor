@@ -12,6 +12,7 @@ import TaskList from "@/components/TaskList"
 export default function Dashboard() {
   const [tasks, setTasks] = useState<TaskOut[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
+  const [cancellingIds, setCancellingIds] = useState<Set<string>>(new Set())
 
   const refreshTasks = useCallback(async () => {
     try {
@@ -60,6 +61,20 @@ export default function Dashboard() {
   // 计算当前活跃任务（第一个非终态）
   const activeTask = tasks.find((task) => task.status === 'pending' || task.status === 'running')
 
+
+  const handleCancel = async (taskId: string) => {
+    setCancellingIds(prev => new Set(prev).add(taskId))
+    try {
+      const { cancelTask } = await import('@/api/tasks');
+      await cancelTask(taskId)
+    } catch (error) {
+      toast.error(error.message)
+    } finally {
+      setCancellingIds(prev => { const n = new Set(prev); n.delete(taskId); return n })
+      await refreshTasks()
+    }
+  }
+
   return (
     <>
       <TooltipProvider>
@@ -69,8 +84,8 @@ export default function Dashboard() {
           {/* 三栏布局 */}
           <main className="w-full max-w-6xl grid grid-cols-1 md:grid-cols-3 gap-6">
             <TaskForm onSubmit={handleSubmit} loading={loading}></TaskForm>
-            <ProgressCard activeTask={activeTask} onCancel={refreshTasks}></ProgressCard>
-            <TaskList tasks={tasks} onCancel={refreshTasks} ></TaskList>
+            <ProgressCard activeTask={activeTask} onCancel={handleCancel} cancellingIds={cancellingIds}></ProgressCard>
+            <TaskList tasks={tasks} onCancel={handleCancel} cancellingIds={cancellingIds}></TaskList>
           </main>
         </div>
       </TooltipProvider>

@@ -9,6 +9,7 @@ vi.mock('@/components/TaskItem', () => ({
 
 describe('TaskList', () => {
   const mockOnCancel = vi.fn();
+  const cancellingIds = new Set("123")
 
   it('should render Task List when has any task', () => {
     // background
@@ -18,7 +19,7 @@ describe('TaskList', () => {
     ];
 
     // act
-    render(<TaskList tasks={tasks} onCancel={mockOnCancel} />);
+    render(<TaskList tasks={tasks} onCancel={mockOnCancel} cancellingIds={cancellingIds} />);
 
     // expect
     const items = screen.getAllByTestId('task-item');
@@ -29,7 +30,7 @@ describe('TaskList', () => {
 
   it('should not show Task List when has no task', () => {
     // act
-    render(<TaskList tasks={[]} onCancel={mockOnCancel} />);
+    render(<TaskList tasks={[]} onCancel={mockOnCancel} cancellingIds={cancellingIds} />);
 
     // expect
     expect(screen.getByText('暂无任务')).toBeInTheDocument();

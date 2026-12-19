@@ -5,11 +5,14 @@ import CancelTaskButton from "@/components/CancelTaskButton"
 import type { TaskOut } from "@/api/schema";
 
 interface ProgressCardProps {
-  activeTask: TaskOut;
-  onCancel: () => void;
+  activeTask?: TaskOut;
+  onCancel: (taskId: string) => Promise<void>;
+  cancellingIds: Set<string>
 }
 
-function ProgressCard({ activeTask, onCancel }: ProgressCardProps) {
+function ProgressCard({ activeTask, onCancel, cancellingIds }: ProgressCardProps) {
+  const cancelling = activeTask ? cancellingIds.has(activeTask.id) : false
+  const isActive = activeTask ? (activeTask.status === 'pending' || activeTask.status === 'running') : false
 
   return (
     <Card className="h-[500px] flex flex-col">
@@ -23,10 +26,10 @@ function ProgressCard({ activeTask, onCancel }: ProgressCardProps) {
               <div className="text-6xl font-bold text-primary">{activeTask.progress}%</div>
               <Progress value={activeTask.progress} className="w-full h-3" />
               <p className="text-sm text-muted-foreground">
-                {activeTask.message || '任务处理中...'}
+                {cancelling ? '正在取消任务…' : (activeTask.message || '任务处理中...')}
               </p>
             </div>
-            <CancelTaskButton taskId={activeTask.id} onCancel={onCancel} className="w-full" />
+            <CancelTaskButton taskId={activeTask.id} onCancel={onCancel} cancelling={cancelling} canCancel={isActive} className="w-full" />
           </div>
         ) : (<p className="text-muted-foreground">暂无进行中的任务</p>)}
       </CardContent>

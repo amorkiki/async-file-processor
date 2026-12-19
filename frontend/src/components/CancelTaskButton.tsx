@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { toast } from 'sonner';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,11 +13,13 @@ import { Button } from "@/components/ui/button";
 
 interface CancelTaskButtonProps {
   taskId: string;
-  onCancel: () => void;   // 取消成功后刷新列表
+  onCancel: (taskId: string) => Promise<void>;
   variant?: "destructive" | "outline" | "ghost";
   size?: "default" | "sm" | "lg";
   className?: string;
   disabled?: boolean;
+  cancelling?: boolean
+  canCancel?: boolean
 }
 
 function CancelTaskButton({
@@ -28,26 +29,19 @@ function CancelTaskButton({
   size = "default",
   className = "",
   disabled = false,
+  cancelling = false,
+  canCancel = true
 }: CancelTaskButtonProps) {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
 
   const handleCancelClick = () => {
     setIsDialogOpen(true);
   }
 
   const handleCancelConfirm = async () => {
-    // if (!taskId) return;
-    setIsLoading(true);
     try {
-      const { cancelTask } = await import('@/api/tasks');
-      await cancelTask(taskId);
-      toast.success('任务已取消');
-      onCancel();
-    } catch (error) {
-      toast.error(error.message || '取消失败');
+      await onCancel(taskId);
     } finally {
-      setIsLoading(false);
       setIsDialogOpen(false);
     }
   }
@@ -59,12 +53,12 @@ function CancelTaskButton({
         size={size}
         className={className}
         onClick={handleCancelClick}
-        disabled={disabled || isLoading}
+        disabled={disabled || cancelling}
       >
         取消任务
       </Button>
 
-      <AlertDialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+      <AlertDialog open={isDialogOpen && canCancel} onOpenChange={setIsDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>确认取消任务？</AlertDialogTitle>
@@ -74,8 +68,8 @@ function CancelTaskButton({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>继续执行</AlertDialogCancel>
-            <AlertDialogAction onClick={handleCancelConfirm} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={disabled}>
-              {isLoading ? '取消中...' : '确认取消'}
+            <AlertDialogAction onClick={handleCancelConfirm} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={disabled || cancelling}>
+              {cancelling ? '取消中...' : '确认取消'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

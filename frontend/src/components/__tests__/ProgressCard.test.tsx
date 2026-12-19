@@ -13,6 +13,7 @@ vi.mock('@/components/CancelTaskButton', () => ({
 
 describe('ProgressCard', () => {
   const mockOnCancel = vi.fn();
+  const cancellingIds = new Set("123")
 
   it('should display progress and cancel button when has active task', () => {
     // background
@@ -27,7 +28,7 @@ describe('ProgressCard', () => {
     };
 
     // act
-    render(<ProgressCard activeTask={activeTask} onCancel={mockOnCancel} />);
+    render(<ProgressCard activeTask={activeTask} onCancel={mockOnCancel} cancellingIds={cancellingIds} />);
 
     // expect
     expect(screen.getByText('75%')).toBeInTheDocument();
@@ -36,7 +37,7 @@ describe('ProgressCard', () => {
   })
 
   it('should not display progress and cancel button when has no active task', () => {
-    render(<ProgressCard activeTask={null as any} onCancel={mockOnCancel} />);
+    render(<ProgressCard activeTask={null as any} onCancel={mockOnCancel} cancellingIds={cancellingIds} />);
     expect(screen.getByText('暂无进行中的任务')).toBeInTheDocument();
   })
 })
