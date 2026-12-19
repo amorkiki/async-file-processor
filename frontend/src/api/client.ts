@@ -28,28 +28,23 @@ client.interceptors.request.use(
 client.interceptors.response.use(
   (response) => response,
   (error) => {
-    let message = '网络连接失败，请检查后端服务是否启动';
-    // 后端返回 { code, message } 或 422 的 detail (将错误信息统一成我们需要的格式)
-    const isLoginCall = error.config?.url?.includes("/auth/login");
-
+    let msg;
     if (error.response) {
-      const data = error.response.data;
-      const status = error.response.status
-      if (status === 401 && !isLoginCall) {
+      const message = error.response.data?.message;
+      const code = error.response.data?.code
+      if (code === "token_expired" || code === "unauthenticated") {
         localStorage.removeItem(TOKEN_KEY)
         window.dispatchEvent(new Event("auth:expired")) // 通知 App 切成登录页
       }
-      if (data?.message) {
-        message = data.message;
-      } else if (data?.detail && Array.isArray(data.detail)) {
-        message = data.detail.map((d: any) => d.msg).join('; ');
+      if (message) {
+        msg = message;
       } else {
-        message = `请求失败 (${error.response.status})`;
+        msg = `请求失败 (${error.response.status})`;
       }
     } else if (error.request) {
-      message = '网络连接失败，请检查后端服务是否启动';
+      msg = '网络连接失败，请检查后端服务是否启动';
     }
-    error.message = message;
+    error.message = msg;
     return Promise.reject(error);
   })
 

@@ -1,6 +1,6 @@
 # tasks.py
 import shutil, logging, asyncio, json
-from fastapi import APIRouter, Depends, HTTPException, File, UploadFile, Header
+from fastapi import APIRouter, Depends, File, UploadFile, Header
 from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select, func
 from sqlalchemy.exc import IntegrityError
@@ -21,6 +21,7 @@ from app.core.config import UPLOAD_DIR, QUEUE_MAX_LENGTH, RETRY_AFTER_SECONDS
 from app.core.sqlstate import sqlstate_of
 from app.core.ratelimit import allow
 from app.core.progress_bus import register, unregister
+from app.core.errors import AppError, ErrorCode
 from app.plugins.discovery import get_registry
 from fastapi_async_lib.engine.state_machine import (
     create_task_state_machine,
@@ -139,7 +140,9 @@ async def get_task(
         .first()
     )
     if task is None:
-        raise HTTPException(status_code=404, detail="Task not found")
+        raise AppError(
+            status_code=404, code=ErrorCode.TASK_NOT_FOUND, message="Task not found"
+        )
     return task
 
 
@@ -158,7 +161,11 @@ async def list_tasks(
     db: Session = Depends(get_session),
 ) -> TaskListResponse:
     if page < 1 or size < 1:
-        raise HTTPException(status_code=400, detail="page 和 size 必须 >= 1")
+        raise AppError(
+            status_code=400,
+            code=ErrorCode.VALIDATION_FAILED,
+            message="page 和 size 必须 >= 1",
+        )
 
     # 构建基础查询，默认降序
     stmt = (
@@ -226,7 +233,9 @@ async def delete_task(
         .first()
     )
     if task is None:
-        raise HTTPException(status_code=404, detail="Task not found")
+        raise AppError(
+            status_code=404, code=ErrorCode.TASK_NOT_FOUND, message="Task not found"
+        )
 
     sm = create_task_state_machine()
     sm.reset(task.status.value)
@@ -234,8 +243,10 @@ async def delete_task(
     try:
         sm.transition_to(TaskStatus.cancelled.value)
     except TransitionError as e:
-        raise HTTPException(
-            status_code=409, detail=f"任务当前状态 {task.status.value}，无法取消"
+        raise AppError(
+            status_code=409,
+            code=ErrorCode.TASK_NOT_CANCELLABLE,
+            message=f"任务当前状态 {task.status.value}，无法取消",
         )
 
     task.status = TaskStatus.cancelled
@@ -264,7 +275,11 @@ async def upload_file(
         with open(save_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"文件保存失败: {str(e)}")
+        raise AppError(
+            status_code=500,
+            code=ErrorCode.UPLOAD_FAILED,
+            message=f"文件保存失败: {str(e)}",
+        )
     finally:
         await file.close()  # 确保文件句柄释放
 
@@ -275,9 +290,10 @@ async def upload_file(
 def ensure_known_type(task_type: str) -> None:
     known = get_registry().list()
     if task_type not in known:
-        raise HTTPException(
+        raise AppError(
             status_code=422,
-            detail=f"未知任务类型: {task_type}，可用: {sorted(known)}",
+            code=ErrorCode.UNKNOWN_TASK_TYPE,
+            message=f"未知任务类型: {task_type}，可用: {sorted(known)}",
         )
 
 
@@ -292,8 +308,10 @@ async def check_idem_key(
         ).scalar_one_or_none()
         if exist:
             if exist.type != payload.type or exist.params != payload.params:
-                raise HTTPException(
-                    status_code=409, detail="同一 Idempotency-Key 对应不同请求"
+                raise AppError(
+                    status_code=409,
+                    code=ErrorCode.IDEMPOTENCY_CONFLICT,
+                    message="同一 Idempotency-Key 对应不同请求",
                 )
             return {"task_id": exist.id}
     else:
@@ -304,9 +322,10 @@ async def check_rate_limit(
     user: CurrentUser = Depends(get_current_user),
 ):
     if not await allow(user.tenant_id):
-        raise HTTPException(
+        raise AppError(
             status_code=429,
-            detail="请求过于频繁，请稍后再试",
+            code=ErrorCode.RATE_LIMITED,
+            message="请求过于频繁，请稍后再试",
             headers={"Retry-After": "1"},
         )
 
@@ -317,10 +336,15 @@ async def task_backpressure():
         backlog = await queue_manager.length()
     except Exception:
         logger.exception("读取队列长度失败，按 fail-closed 拒绝")
-        raise HTTPException(status_code=503, detail="队列状态未知，请稍后重试")
+        raise AppError(
+            status_code=503,
+            code=ErrorCode.QUEUE_UNKNOWN,
+            message="队列状态未知，请稍后重试",
+        )
     if backlog >= QUEUE_MAX_LENGTH:
-        raise HTTPException(
+        raise AppError(
             status_code=429,
-            detail=f"队列已满，请约 {RETRY_AFTER_SECONDS} 秒后重试",
+            code=ErrorCode.QUEUE_FULL,
+            message=f"队列已满，请约 {RETRY_AFTER_SECONDS} 秒后重试",
             headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
         )

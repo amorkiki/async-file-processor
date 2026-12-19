@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlmodel import Session, select, func
 from sqlalchemy import update, delete
 from typing import Literal
@@ -16,6 +16,7 @@ from app.core.db import get_admin_session
 from app.core.deps import require_role
 from app.core.redis_client import get_redis
 from app.core.cache_keys import me_key
+from app.core.errors import AppError, ErrorCode
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -36,7 +37,11 @@ def list_all_tasks(
     db: Session = Depends(get_admin_session),
 ) -> AdminTaskListResponse:
     if page < 1 or size < 1:
-        raise HTTPException(status_code=400, detail="page 和 size 必须 >= 1")
+        raise AppError(
+            status_code=400,
+            code=ErrorCode.VALIDATION_FAILED,
+            message="page 和 size 必须 >= 1",
+        )
 
     stmt = select(Task)
     count_stmt = select(func.count()).select_from(Task)
@@ -86,7 +91,9 @@ async def update_user_role(
     db: Session = Depends(get_admin_session),
 ):
     if db.get(User, user_id) is None:
-        raise HTTPException(status_code=404, detail="user not found")
+        raise AppError(
+            status_code=404, code=ErrorCode.USER_NOT_FOUND, message="user not found"
+        )
 
     db.execute(update(User).where(User.id == user_id).values(role=body.role))
     db.commit()
@@ -105,7 +112,9 @@ async def delete_user(
     db: Session = Depends(get_admin_session),
 ):
     if db.get(User, user_id) is None:
-        raise HTTPException(status_code=404, detail="user not found")
+        raise AppError(
+            status_code=404, code=ErrorCode.USER_NOT_FOUND, message="user not found"
+        )
 
     db.execute(delete(User).where(User.id == user_id))
     db.commit()

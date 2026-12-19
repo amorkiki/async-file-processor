@@ -300,10 +300,14 @@ export interface components {
             /** Role */
             role: string;
         };
+        /**
+         * ErrorCode
+         * @enum {string}
+         */
+        ErrorCode: "bad_credentials" | "token_expired" | "unauthenticated" | "forbidden" | "old_password_wrong" | "validation_failed" | "invalid_value" | "not_found" | "task_not_found" | "user_not_found" | "tenant_not_found" | "email_taken" | "conflict" | "idempotency_conflict" | "task_not_cancellable" | "unknown_task_type" | "rate_limited" | "queue_full" | "internal_error" | "upload_failed" | "queue_unknown";
         /** ErrorOut */
         ErrorOut: {
-            /** Code */
-            code: number;
+            code: components["schemas"]["ErrorCode"];
             /** Message */
             message: string;
         };

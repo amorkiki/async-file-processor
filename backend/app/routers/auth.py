@@ -1,6 +1,6 @@
 # auth.py
 import bcrypt, jwt, json, logging
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select, update
 from datetime import datetime, timezone, timedelta
@@ -21,6 +21,7 @@ from app.core.sqlstate import sqlstate_of
 from app.core.deps import get_current_user
 from app.core.redis_client import get_redis
 from app.core.cache_keys import me_key
+from app.core.errors import AppError, ErrorCode
 
 DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=12)).decode()
 
@@ -42,14 +43,18 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 async def register_in(payload: RegisterIn, db: Session = Depends(get_session)):
     msg = validate_password_strength(payload.password)
     if msg:
-        raise HTTPException(status_code=422, detail=msg)
+        raise AppError(status_code=422, code=ErrorCode.VALIDATION_FAILED, message=msg)
 
     if not db.get(Tenant, payload.tenant_id):
-        raise HTTPException(status_code=404, detail="tenant_id 不存在")
+        raise AppError(
+            status_code=404, code=ErrorCode.TENANT_NOT_FOUND, message="tenant_id 不存在"
+        )
 
     exsisting = db.execute(select(User).where(User.email == payload.email)).first()
     if exsisting:
-        raise HTTPException(status_code=409, detail="该邮箱已注册")
+        raise AppError(
+            status_code=409, code=ErrorCode.EMAIL_TAKEN, message="该邮箱已注册"
+        )
 
     hash = bcrypt.hashpw(payload.password.encode(), bcrypt.gensalt(rounds=12)).decode()
     user = User(email=payload.email, password_hash=hash, tenant_id=payload.tenant_id)
@@ -59,7 +64,9 @@ async def register_in(payload: RegisterIn, db: Session = Depends(get_session)):
     except IntegrityError as e:
         db.rollback()
         if sqlstate_of(e) == "23505":
-            raise HTTPException(409, "该邮箱已注册")
+            raise AppError(
+                status_code=409, code=ErrorCode.EMAIL_TAKEN, message="该邮箱已注册"
+            )
         raise
     db.refresh(user)
     return {"id": user.id}
@@ -79,9 +86,13 @@ async def login(payload: LoginIn, db: Session = Depends(get_session)) -> TokenOu
     user = db.execute(select(User).where(User.email == payload.email)).scalars().first()
     if not user:
         bcrypt.checkpw(payload.password.encode(), DUMMY_HASH.encode())
-        raise HTTPException(401, "邮箱或密码错误")
+        raise AppError(
+            status_code=401, code=ErrorCode.BAD_CREDENTIALS, message="邮箱或密码错误"
+        )
     if not bcrypt.checkpw(payload.password.encode(), user.password_hash.encode()):
-        raise HTTPException(401, "邮箱或密码错误")
+        raise AppError(
+            status_code=401, code=ErrorCode.BAD_CREDENTIALS, message="邮箱或密码错误"
+        )
     payload_claims = {
         "sub": user.id,
         "tenant_id": user.tenant_id,
@@ -107,7 +118,9 @@ async def change_pwd(
     if row is None or not bcrypt.checkpw(
         payload.old_password.encode(), row.password_hash.encode()
     ):
-        raise HTTPException(status_code=400, detail="旧密码不正确")
+        raise AppError(
+            status_code=400, code=ErrorCode.OLD_PASSWORD_WRONG, message="旧密码不正确"
+        )
 
     new_hash = bcrypt.hashpw(
         payload.new_password.encode(), bcrypt.gensalt(rounds=12)
@@ -133,7 +146,9 @@ async def me(
     else:
         row = db.get(User, user.sub)
         if row is None:
-            raise HTTPException(status_code=404, detail="用户不存在")
+            raise AppError(
+                status_code=404, code=ErrorCode.USER_NOT_FOUND, message="用户不存在"
+            )
 
         await _cache_user(row)
     return CurrentUser(sub=row.id, tenant_id=row.tenant_id, role=row.role)

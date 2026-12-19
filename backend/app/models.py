@@ -4,6 +4,7 @@ from pydantic import BaseModel, EmailStr
 from sqlmodel import SQLModel, Field
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+from app.core.errors import ErrorCode
 
 
 from uuid import uuid4
@@ -192,5 +193,5 @@ class AdminTaskListResponse(BaseModel):
 
 
 class ErrorOut(BaseModel):
-    code: int  # 用 HTTP 状态码本身当业务码
+    code: ErrorCode  # 用 错误码类型
     message: str
