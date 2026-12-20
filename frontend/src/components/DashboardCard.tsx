@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { type TaskCreate, type TaskOut, type TaskStatus } from '@/api/schema'
 import { createTask, fetchTasks } from "@/api/tasks"
-import { subscribeTaskEvents } from "@/api/events"
+import { subscribeTaskEvents, type TaskEvent } from "@/api/events"
 import { Toaster, toast } from 'sonner';
 import { TooltipProvider } from "@/components/ui/tooltip"
 import TaskForm from "@/components/TaskForm"
@@ -49,12 +49,32 @@ export default function Dashboard() {
   }
 
   useEffect(() => {
-    refreshTasks();
-
     const ctrl = new AbortController();
-    subscribeTaskEvents(e => {
-      setTasks(prev => prev.map(t => t.id === e.task_id ? { ...t, status: e.status as TaskStatus, progress: e.progress, message: e.message } : t))
-    }, ctrl.signal).catch(err => console.error("SSE 断开", err))
+    const buffer: TaskEvent[] = [];
+    let ready = false;
+
+    const applyEvent = (e: TaskEvent) => setTasks(prev => prev.map(t => t.id === e.task_id ? { ...t, status: e.status as TaskStatus, progress: e.progress, message: e.message } : t))
+
+    // 每次连上（首次或重连）都跑：缓冲 → 快照 → 回放
+    const sync = async () => {
+      ready = false;
+      await refreshTasks();               // ③ 拉快照（基线）
+      ready = true
+      buffer.forEach(e => applyEvent(e))  // ④ 回放缓冲（期间到达的事件）
+      buffer.length = 0
+    }
+
+    // ① 订阅先建
+    subscribeTaskEvents(
+      e => {
+        if (ready) applyEvent(e)
+        else buffer.push(e)               // ② 快照没回来之前 → 缓冲
+      },
+      sync,                              // onOpen
+      ctrl.signal).catch(err => console.error("SSE 断开", err)
+      )
+
+
     return () => ctrl.abort();
   }, [refreshTasks])
 
