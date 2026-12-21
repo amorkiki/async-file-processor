@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  POSTGRES_USER: appuser
+  POSTGRES_PASSWORD: ci_pg_password
+  POSTGRES_DB: appdb
+  JWT_SECRET: ci-only-secret-not-for-production
+  QUEUE_BACKEND: redis
+  REDIS_URL: redis://127.0.0.1:6379/0
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start Postgres + Redis
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --wait db redis
+
+      - name: Create app_client role
+        run: docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -f - < backend/scripts/init-ci-db.sql
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install backend deps
+        working-directory: backend
+        run: uv sync --frozen
+
+      - name: Run backend tests
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://app_client:Passw0rd@127.0.0.1:5432/appdb
+          ADMIN_DATABASE_URL: postgresql+psycopg://appuser:ci_pg_password@127.0.0.1:5432/appdb
+        run: uv run pytest -q
