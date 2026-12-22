@@ -110,3 +110,16 @@ def auth_headers():
     )
 
     return {"Authorization": f"Bearer {token}"}
+
+
+# ── 5. 每条测试后：重置绑定到旧 event loop 的全局异步客户端 ──────────────
+@pytest.fixture(autouse=True)
+def _reset_async_clients():
+    """pytest-asyncio 每个测试换一个新 loop；
+    而 get_redis() 单例 / engine._queue_manager 的 Redis 客户端是进程级的 → 会绑在旧 loop 上。"""
+    yield
+    from app.core import redis_client
+    from app.core import engine as engine_mod
+
+    redis_client._redis = None
+    engine_mod._queue_manager = None
