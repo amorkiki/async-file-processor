@@ -1,9 +1,9 @@
-import os
+import pytest, os, jwt
 from pathlib import Path
-
-import pytest
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from httpx2 import AsyncClient, ASGITransport
 
 # ────────── 1. 必须在 import app.* 之前改环境变量 ──────────────────────────────────
 _ADMIN_URL_RAW = os.environ["ADMIN_DATABASE_URL"]  # appuser @ appdb，保持不变
@@ -24,6 +24,18 @@ os.environ["ADMIN_DATABASE_URL"] = _TEST_APP_URL  # alembic（env.py 读它）
 TEST_URL = _TEST_APP_URL
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+import app.core.db
+
+
+@pytest.fixture()
+async def client():
+    from app.main import app
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as c:
+        yield c
 
 
 # ── 2. 会话级：重建测试库 + 跑迁移 ────────────────────────────────────────
@@ -53,6 +65,25 @@ def test_engine(_test_database):
     eng.dispose()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _discover_plugins():
+    from app.plugins.discovery import discover_plugins
+
+    discover_plugins()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _seed_test_tenant(test_engine):
+    from sqlmodel import Session
+    from app.models import Tenant
+
+    with Session(test_engine) as s:
+        s.add(Tenant(id="t-test", name="测试租户"))
+        s.add(Tenant(id="t-test2", name="测试租户2"))
+        s.commit()
+    yield
+
+
 # ── 3. 每条测试前清场 ────────────────────────────────────────────────────
 @pytest.fixture(autouse=True)
 def clean_tables(test_engine):
@@ -60,3 +91,22 @@ def clean_tables(test_engine):
         conn.execute(text("SET LOCAL lock_timeout = '5s'"))
         conn.execute(text("TRUNCATE TABLE task CASCADE"))
     yield
+
+
+# ── 4. 合法token ────────────────────────────────────────────────────
+@pytest.fixture
+def auth_headers():
+    from app.core.config import JWT_SECRET, JWT_ALGORITHM
+
+    token = jwt.encode(
+        {
+            "sub": "test-admin",
+            "tenant_id": "t-test",
+            "role": "admin",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+        },
+        JWT_SECRET,
+        algorithm=JWT_ALGORITHM,
+    )
+
+    return {"Authorization": f"Bearer {token}"}

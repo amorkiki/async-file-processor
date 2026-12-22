@@ -8,6 +8,7 @@ from sqlmodel import Session
 
 from app.core.db import engine
 from app.core.sqlstate import sqlstate_of
+from app.core.errors import AppError, ErrorCode
 from app.models import Task
 
 
@@ -101,7 +102,7 @@ def test_3_aborted_transaction_on_execute_path():
 
 
 # ---------------------------------------------------------------- 测试 4
-def test_4_enum_is_guarded_before_the_database():
+def test_4_enum_is_guarded_before_the_database(auth_headers):
     """记录一个事实：接口层到不了 DataError。
 
     请求体/查询参数里的枚举由 Pydantic 先校验，非法值返回 422，
@@ -112,10 +113,12 @@ def test_4_enum_is_guarded_before_the_database():
     from app.main import app
 
     with TestClient(app) as client:
-        r1 = client.post("/tasks/", json={"type": "bogus", "params": {}})
+        r1 = client.post(
+            "/tasks/", json={"type": "bogus", "params": {}}, headers=auth_headers
+        )
         assert r1.status_code == 422, r1.text
 
-        r2 = client.get("/tasks/", params={"status": "bogus"})
+        r2 = client.get("/tasks/", params={"status": "bogus"}, headers=auth_headers)
         assert r2.status_code == 422, r2.text
 
 
