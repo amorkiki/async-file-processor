@@ -1,9 +1,10 @@
-import asyncio, logging
+import asyncio
+import logging
 from datetime import datetime, timezone
 from collections import defaultdict
 from sqlalchemy import select
 from app.core.db import AdminSessionLocal
-from app.models import Task, TaskStatus
+from app.models import Task
 
 logger = logging.getLogger(__name__)
 

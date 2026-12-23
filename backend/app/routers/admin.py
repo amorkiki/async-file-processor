@@ -1,7 +1,6 @@
 from fastapi import APIRouter, Depends
 from sqlmodel import Session, select, func
 from sqlalchemy import update, delete
-from typing import Literal
 from app.models import (
     Task,
     CurrentUser,

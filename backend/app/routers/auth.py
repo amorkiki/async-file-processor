@@ -1,5 +1,8 @@
 # auth.py
-import bcrypt, jwt, json, logging
+import bcrypt
+import jwt
+import json
+import logging
 from fastapi import APIRouter, Depends
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select, update

@@ -86,7 +86,7 @@ async def start_engine(worker_count: Optional[int] = None) -> None:
 
     if worker_count is None:
         worker_count = int(os.getenv("WORKER_COUNT", "3"))
-    print(f"🚀 正在启动引擎...")
+    print("🚀 正在启动引擎...")
 
     if _worker_pool is not None:
         print("⚠️ 引擎已在运行中")

@@ -1,4 +1,6 @@
-import pytest, os, jwt
+import pytest
+import os
+import jwt
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import create_engine, text
@@ -25,7 +27,7 @@ TEST_URL = _TEST_APP_URL
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
-import app.core.db
+import app.core.db  # noqa: E402, F401  # 副作用：注册 after_begin 监听器（必须在改 env 之后）
 
 
 @pytest.fixture()
@@ -46,7 +48,7 @@ def _test_database():
     with admin.connect() as conn:
         conn.execute(text(f'DROP DATABASE IF EXISTS "{TEST_DB}" WITH (FORCE)'))
         conn.execute(text(f'CREATE DATABASE "{TEST_DB}"'))
-        conn.execute(text(f'ALTER DATABASE "appdb_test" OWNER TO app_client;'))
+        conn.execute(text('ALTER DATABASE "appdb_test" OWNER TO app_client;'))
     admin.dispose()
 
     from alembic import command

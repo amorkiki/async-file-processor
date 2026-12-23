@@ -1,4 +1,3 @@
-from abc import ABC, abstractmethod
 from typing import Optional, Protocol
 from enum import Enum
 from datetime import datetime

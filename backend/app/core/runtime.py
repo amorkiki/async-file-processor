@@ -1,4 +1,5 @@
-import os, socket
+import os
+import socket
 from uuid import uuid4
 
 # 进程唯一身份：主机名 + pid + 随机后缀

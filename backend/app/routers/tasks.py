@@ -1,5 +1,8 @@
 # tasks.py
-import shutil, logging, asyncio, json
+import shutil
+import logging
+import asyncio
+import json
 from fastapi import APIRouter, Depends, File, UploadFile, Header
 from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select, func
@@ -242,7 +245,7 @@ async def delete_task(
 
     try:
         sm.transition_to(TaskStatus.cancelled.value)
-    except TransitionError as e:
+    except TransitionError:
         raise AppError(
             status_code=409,
             code=ErrorCode.TASK_NOT_CANCELLABLE,

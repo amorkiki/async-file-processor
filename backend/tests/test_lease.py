@@ -1,4 +1,3 @@
-import pytest
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url

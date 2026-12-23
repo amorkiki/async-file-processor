@@ -1,4 +1,3 @@
-import pytest
 from unittest.mock import MagicMock
 from app.adapters.task_adapter import TaskAdapter
 from app.models import Task, TaskStatus

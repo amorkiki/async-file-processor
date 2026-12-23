@@ -8,7 +8,6 @@ from sqlmodel import Session
 
 from app.core.db import engine
 from app.core.sqlstate import sqlstate_of
-from app.core.errors import AppError, ErrorCode
 from app.models import Task
 
 

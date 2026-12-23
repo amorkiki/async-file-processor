@@ -1,4 +1,5 @@
-import jwt, uuid
+import jwt
+import uuid
 from datetime import datetime, timedelta, timezone
 from app.core.config import JWT_SECRET, JWT_ALGORITHM
 
@@ -46,27 +47,26 @@ async def test_login_success(client):
 
 
 async def test_get_without_token(client):
-    r = await client.get(f"/tasks/")
+    r = await client.get("/tasks/")
     assert r.status_code == 401
     assert r.json()["code"] == "unauthenticated"
 
 
 async def test_get_with_expired_token(client):
     r = await client.get(
-        f"/tasks/", headers={"Authorization": f"Bearer {_expired_token()}"}
+        "/tasks/", headers={"Authorization": f"Bearer {_expired_token()}"}
     )
     assert r.status_code == 401
     assert r.json()["code"] == "token_expired"
 
 
 async def test_get_with_wrong_token(client):
-    r = await client.get(f"/tasks/", headers={"Authorization": f"Bearer xxxsss"})
+    r = await client.get("/tasks/", headers={"Authorization": "Bearer xxxsss"})
     assert r.status_code == 401
     assert r.json()["code"] == "unauthenticated"
 
 
 async def test_member_forbidden(client):
-    from app.core.config import JWT_SECRET, JWT_ALGORITHM
 
     email = f"{uuid.uuid4().hex}@test.com"
     r1 = await client.post(

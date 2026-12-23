@@ -1,4 +1,3 @@
-import pytest
 from types import SimpleNamespace
 from app.core.retry import RetryPolicy
 from app.core.config import RETRY_BASE_SECONDS, RETRY_MAX_DELAY

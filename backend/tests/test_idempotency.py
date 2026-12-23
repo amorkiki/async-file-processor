@@ -1,4 +1,3 @@
-import pytest
 
 PAYLOAD = {"type": "download", "params": {"url": "http://example.com/a.zip"}}
 

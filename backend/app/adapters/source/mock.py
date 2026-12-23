@@ -1,4 +1,4 @@
-from .base import SourceFormatError, StandardEntry
+from .base import StandardEntry
 
 
 class MockAdapter:
