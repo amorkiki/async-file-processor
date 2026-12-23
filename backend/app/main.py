@@ -8,12 +8,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from contextlib import asynccontextmanager
 from app.routers import tasks, auth, admin
 from app.models import ErrorOut
-from app.core.engine import start_engine, stop_engine
+from app.core.engine import start_engine, stop_engine, get_queue_manager
 from app.plugins.discovery import discover_plugins
 from app.core.config import WORKER_COUNT, QUEUE_BACKEND
 from app.core.sqlstate import sqlstate_of, disposition, message_for
 from app.core.progress_bus import poll_loop
 from app.core.errors import AppError, ErrorCode
+from app.core.db import AdminSessionLocal
+from app.core.lease import unenqueued_loop
 
 logging.basicConfig(
     level=logging.INFO,
@@ -33,12 +35,17 @@ async def lifespan(app: FastAPI):
     if QUEUE_BACKEND == "memory":
         await start_engine(worker_count=WORKER_COUNT)
 
-    # 4. 轮询活跃任务集
+    # 4. 轮询活跃任务集和未入队任务集
     bus_task = asyncio.create_task(poll_loop())
+    enq_task = asyncio.create_task(
+        unenqueued_loop(AdminSessionLocal, get_queue_manager())
+    )
 
     yield
 
     bus_task.cancel()
+    enq_task.cancel()
+
     # 5. 关闭时停止引擎
     if QUEUE_BACKEND == "memory":
         await stop_engine()

@@ -14,7 +14,10 @@ from app.routers.tasks import ensure_known_type
 # 1. 覆盖 get_session 依赖（让测试用的路由指向测试库）
 @pytest.fixture
 def client(test_engine, monkeypatch):
-    monkeypatch.setattr("app.routers.tasks.submit_task_to_queue", lambda task: None)
+    async def _noop(task):
+        return True
+
+    monkeypatch.setattr("app.routers.tasks.submit_task_to_queue", _noop)
 
     def override_get_session():
         with Session(test_engine) as session:

@@ -22,10 +22,14 @@ if not make_url(_TEST_APP_URL).database.endswith("_test"):
 # 两个环境变量都指向测试库（app_client）：
 os.environ["DATABASE_URL"] = _TEST_APP_URL  # 应用
 os.environ["ADMIN_DATABASE_URL"] = _TEST_APP_URL  # alembic（env.py 读它）
+os.environ["REDIS_URL"] = (
+    os.environ["REDIS_URL"].rsplit("/", 1)[0] + "/1"
+)  # 改环境变量那段把 REDIS_URL 指到另一个 DB
 
 TEST_URL = _TEST_APP_URL
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+
 
 import app.core.db  # noqa: E402, F401  # 副作用：注册 after_begin 监听器（必须在改 env 之后）
 

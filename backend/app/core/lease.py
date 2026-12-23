@@ -170,6 +170,57 @@ async def rescan_pending(
     return len(rows)
 
 
+async def rescan_unenqueued(
+    admin_session_factory, queue_manager, limit: int = 100
+) -> int:
+    """扫出 pending 且 enqueued_at IS NULL 的任务 → 重投 → 置 enqueued_at。"""
+    db = admin_session_factory()
+    n = 0
+    try:
+        rows = db.execute(
+            select(Task.id, Task.tenant_id)
+            .where(
+                Task.status == TaskStatus.pending,
+                Task.enqueued_at.is_(None),
+            )
+            .order_by(Task.created_at)
+            .limit(limit)
+        ).all()
+
+        for task_id, tenant_id in rows:
+            try:
+                await queue_manager.put(
+                    SimpleNamespace(id=task_id, tenant_id=tenant_id)
+                )
+            except Exception:
+                logger.exception("重投失败，下轮再试: %s", task_id)
+                continue  # 不置 enqueued_at → 下轮还会扫到
+
+            db.execute(
+                update(Task)
+                .where(Task.id == task_id, Task.enqueued_at.is_(None))
+                .values(enqueued_at=func.now()),
+            )
+            db.commit()
+            n += 1
+    finally:
+        db.close()
+    return n
+
+
+async def unenqueued_loop(
+    admin_session_factory, queue_manager, interval: float = 5.0
+) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            n = await rescan_unenqueued(admin_session_factory, queue_manager)
+            if n:
+                logger.info("未入队扫描：重投 %d 条", n)
+        except Exception:
+            logger.exception("未入队扫描本轮失败，下一轮继续")
+
+
 async def reclaim_retry(
     admin_session_factory: Callable[[], Session], queue_manager
 ) -> int:

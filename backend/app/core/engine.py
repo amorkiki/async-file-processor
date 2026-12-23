@@ -1,5 +1,6 @@
 import asyncio
 import os
+import logging
 from typing import Optional
 from sqlalchemy.orm import Session
 from app.core.db import SessionLocal, AdminSessionLocal
@@ -20,6 +21,8 @@ from fastapi_async_lib.schemas.base_task import BaseTask
 _queue_manager: Optional[QueueBackend] = None
 _worker_pool: Optional[WorkerPool] = None
 _worker_task: Optional[asyncio.Task] = None
+
+logger = logging.getLogger(__name__)
 
 
 def get_queue_manager() -> QueueBackend:
@@ -114,7 +117,11 @@ async def stop_engine() -> None:
     print("🛑 引擎已停止")
 
 
-def submit_task_to_queue(task: Task) -> None:
-    queue_manager = get_queue_manager()
-    asyncio.create_task(queue_manager.put(task))
+async def submit_task_to_queue(task: Task) -> bool:
+    try:
+        await get_queue_manager().put(task)
+    except Exception:
+        logger.exception("任务 %s 入队失败，待周期扫描重投", task.id)
+        return False
     print(f"📥 任务 {task.id} 已入队")
+    return True
