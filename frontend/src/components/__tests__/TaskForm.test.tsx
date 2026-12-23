@@ -7,15 +7,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { client } from '@/api/client'
 
 vi.mock('@/api/client', () => ({
-  default: {
-    post: vi.fn(),
-    get: vi.fn(),
-    delete: vi.fn(),
-    interceptors: {
-      request: { use: vi.fn() },
-      response: { use: vi.fn() },
-    }
-  }
+  client: { post: vi.fn(), get: vi.fn(), delete: vi.fn() },
 }))
 
 vi.mock('sonner', () => ({
@@ -74,7 +66,7 @@ describe('TaskForm', () => {
   it('should submit download task', async () => {
     // background
     render(<TaskForm onSubmit={mockOnSubmit} loading={false} />);
-    (client.post as any).mockResolvedValue({ data: { url: mockDownloadFilePath } });
+    vi.mocked(client.post).mockResolvedValue({ data: { url: mockDownloadFilePath } });
 
     // act
     await user.type(screen.getByPlaceholderText(downloadInput), mockDownloadFilePath);
@@ -90,7 +82,7 @@ describe('TaskForm', () => {
   describe('When upload file succeed', () => {
     beforeEach(async () => {
       // background
-      (client.post as any).mockResolvedValue({ data: { file_path: mockUploadFilePath } });
+      vi.mocked(client.post).mockResolvedValue({ data: { file_path: mockUploadFilePath } });
       render(
         <TooltipProvider>
           <TaskForm onSubmit={mockOnSubmit} loading={false} />

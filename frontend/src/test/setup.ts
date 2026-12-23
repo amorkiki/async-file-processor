@@ -20,11 +20,15 @@ if (typeof window.URL !== 'undefined') {
   }
 } else {
   // 极少数情况 jsdom 未提供 URL，则创建一个完整 mock
-  ; (window as any).URL = class URL {
-    constructor(_url: string, _base?: string) { }
-    static createObjectURL = vi.fn(() => 'blob:mock-url')
-    static revokeObjectURL = vi.fn()
-  }
+  Object.defineProperty(window, 'URL', {
+    value: class URL {
+      constructor(_url: string, _base?: string) { }
+      static createObjectURL = vi.fn(() => 'blob:mock-url')
+      static revokeObjectURL = vi.fn()
+    },
+    configurable: true,
+    writable: true,
+  })
 }
 
 // 模拟 matchMedia（Shadcn 需要）
@@ -43,17 +47,16 @@ Object.defineProperty(window, 'matchMedia', {
 })
 
 // 删除可能存在的旧定义（避免冲突）
-delete (window as any).ResizeObserver;
+Reflect.deleteProperty(window, 'ResizeObserver')
 
 // 使用 class 定义可构造的 ResizeObserver
-window.ResizeObserver = class ResizeObserver {
-  constructor() {
-    // 空构造函数，满足 new 调用
-  }
-  observe = vi.fn();
-  unobserve = vi.fn();
-  disconnect = vi.fn();
-} as any;
+class MockResizeObserver implements ResizeObserver {
+  constructor(_cb: ResizeObserverCallback) { }
+  observe = vi.fn()
+  unobserve = vi.fn()
+  disconnect = vi.fn()
+}
+window.ResizeObserver = MockResizeObserver
 
 // 全局清理
 afterEach(() => {

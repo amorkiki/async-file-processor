@@ -3,13 +3,19 @@ import { render, screen } from '@testing-library/react'
 import TaskList from '../TaskList'
 import type { TaskOut } from '@/api/schema'
 
+interface MockTaskItemProps {
+  task: TaskOut
+  onCancel: (taskId: string) => Promise<void>
+  cancellingIds: Set<string>
+}
+
 vi.mock('@/components/TaskItem', () => ({
-  default: ({ task }: any) => <div data-testid="task-item">{task.source_name}</div>,
+  default: ({ task }: MockTaskItemProps) => <div data-testid="task-item">{task.source_name}</div>,
 }))
 
 describe('TaskList', () => {
   const mockOnCancel = vi.fn();
-  const cancellingIds = new Set("123")
+  const cancellingIds = new Set<string>("123")
 
   it('should render Task List when has any task', () => {
     // background
