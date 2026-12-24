@@ -154,6 +154,9 @@ class Task(SQLModel, table=True):
     next_retry_at: datetime | None = Field(
         default=None, sa_type=sa.DateTime(timezone=True), nullable=True
     )
+    enqueued_at: datetime | None = Field(
+        default=None, sa_type=sa.DateTime(timezone=True), nullable=True
+    )
     idempotency_key: str | None = Field(default=None, nullable=True)
 
 

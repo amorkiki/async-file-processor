@@ -7,12 +7,8 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }))
 
-vi.mock('@/api/tasks', () => ({
-  cancelTask: vi.fn(() => Promise.resolve()),
-}))
-
 describe('CancelTaskButton', () => {
-  const mockOnCancel = vi.fn();
+  const mockOnCancel = vi.fn<(_taskId: string) => Promise<void>>()
   const user = userEvent.setup();
 
   beforeEach(() => {
@@ -34,23 +30,21 @@ describe('CancelTaskButton', () => {
 
   it('should cancel task when clicking “确认取消” button', async () => {
     // background
-    const { cancelTask } = await import('@/api/tasks');
-    render(<CancelTaskButton taskId="456" onCancel={mockOnCancel} />);
-    await user.click(screen.getByRole('button', { name: '取消任务' }));
+    mockOnCancel.mockResolvedValue(undefined)
+    render(<CancelTaskButton taskId="456" onCancel={mockOnCancel} />)
 
     // act
-    user.click(screen.getByRole('button', { name: '确认取消' }));
+    await user.click(screen.getByRole('button', { name: '取消任务' }))
+    await user.click(screen.getByRole('button', { name: '确认取消' }))
 
     // expect
     await waitFor(() => {
-      expect(cancelTask).toHaveBeenCalledWith('456');
-      expect(mockOnCancel).toHaveBeenCalled();
+      expect(mockOnCancel).toHaveBeenCalledWith('456')
     })
   })
 
   it('should not cancel task when clicking “继续执行” button', async () => {
     // background
-    const { cancelTask } = await import('@/api/tasks');
     render(<CancelTaskButton taskId="456" onCancel={mockOnCancel} />);
     await user.click(screen.getByRole('button', { name: '取消任务' }));
 
@@ -58,10 +52,14 @@ describe('CancelTaskButton', () => {
     user.click(screen.getByRole('button', { name: '继续执行' }));
 
     // expect
-    expect(cancelTask).not.toHaveBeenCalled();
     expect(mockOnCancel).not.toHaveBeenCalled();
     await waitFor(() => {
       expect(screen.queryByText('确认取消任务？')).not.toBeInTheDocument();
     })
+  })
+
+  it('should disable the button when cancelling', () => {
+    render(<CancelTaskButton taskId="1" onCancel={mockOnCancel} cancelling />)
+    expect(screen.getByRole('button', { name: '取消任务' })).toBeDisabled()
   })
 })

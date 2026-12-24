@@ -1,5 +1,4 @@
 import csv
-from pathlib import Path
 from .base import SourceFormatError, StandardEntry
 
 

@@ -1,11 +1,17 @@
 import { describe, it, expect, vi } from 'vitest'
+import type { MouseEventHandler } from 'react'
 import { render, screen } from '@testing-library/react'
 import TaskItem from '../TaskItem'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import type { TaskOut } from '@/api/schema'
 
+interface MockCancelTaskButtonProps {
+  taskId: string;
+  onCancel: MouseEventHandler<HTMLButtonElement>;
+}
+
 vi.mock('@/components/CancelTaskButton', () => ({
-  default: ({ taskId, onCancel }: any) => (
+  default: ({ taskId, onCancel }: MockCancelTaskButtonProps) => (
     <button data-testid="mock-cancel-btn" onClick={onCancel}>
       Cancel {taskId}
     </button>

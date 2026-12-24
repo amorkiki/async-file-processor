@@ -3,7 +3,7 @@ import pytest
 import asyncio
 from httpx2 import AsyncClient, ASGITransport
 from app.main import app
-from app.core.db import engine, SessionLocal
+from app.core.db import SessionLocal
 from app.core.engine import start_engine, stop_engine
 from app.models import Task, TaskStatus
 
@@ -21,7 +21,7 @@ async def running_engine():
 
 
 @pytest.mark.asyncio
-async def test_full_task_lifespan():
+async def test_full_task_lifespan(auth_headers):
     """测试：上传 -> 提交 -> Worker 执行 -> 状态变为 done"""
     test_content = b"this is a test file for testing processing"
     # `httpx` 格式，模拟 `multipart/form-data` 文件上传
@@ -31,7 +31,9 @@ async def test_full_task_lifespan():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        upload_resp = await client.post("/tasks/upload", files=test_file)
+        upload_resp = await client.post(
+            "/tasks/upload", files=test_file, headers=auth_headers
+        )
         assert upload_resp.status_code == 200
         file_path = upload_resp.json()["file_path"]
 
@@ -40,7 +42,9 @@ async def test_full_task_lifespan():
             "type": "process",
             "params": {"file_path": file_path, "source_name": "test.txt"},
         }
-        submit_resp = await client.post("/tasks/", json=submit_payload)
+        submit_resp = await client.post(
+            "/tasks/", json=submit_payload, headers=auth_headers
+        )
         assert submit_resp.status_code == 202
         task_id = submit_resp.json()["task_id"]
 
@@ -48,7 +52,7 @@ async def test_full_task_lifespan():
         final_status = None
         for _ in range(20):  # 最多尝试 20 次
             await asyncio.sleep(0.1)
-            get_resp = await client.get(f"/tasks/{task_id}")
+            get_resp = await client.get(f"/tasks/{task_id}", headers=auth_headers)
             assert get_resp.status_code == 200
             data = get_resp.json()
             if data["status"] in ("done", "failed", "cancelled"):
@@ -60,14 +64,16 @@ async def test_full_task_lifespan():
 
 
 @pytest.mark.asyncio
-async def test_cancel_pending_task():
+async def test_cancel_pending_task(auth_headers):
     """测试：任务还在队列中，处于pending状态时的取消"""
     with SessionLocal() as db:
+        db.info["tenant_id"] = "t-test"
         task = Task(
             type="process",
             params={"file_path": "/dummy"},
             source_name="test.txt",
             status=TaskStatus.pending,
+            tenant_id="t-test",
         )
         db.add(task)
         db.commit()
@@ -77,23 +83,25 @@ async def test_cancel_pending_task():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        cancel_resp = await client.delete(f"/tasks/{task_id}")
+        cancel_resp = await client.delete(f"/tasks/{task_id}", headers=auth_headers)
         assert cancel_resp.status_code == 200
         assert cancel_resp.json()["status"] == "cancelled"
 
-        get_resp = await client.get(f"/tasks/{task_id}")
+        get_resp = await client.get(f"/tasks/{task_id}", headers=auth_headers)
         assert get_resp.json()["status"] == "cancelled"
 
 
 @pytest.mark.asyncio
-async def test_cancel_done_task():
+async def test_cancel_done_task(auth_headers):
     """测试：任务已完成，取消应返回 409 冲突"""
     with SessionLocal() as db:
+        db.info["tenant_id"] = "t-test"
         task = Task(
             type="process",
             params={"file_path": "/dummy"},
             source_name="test.txt",
             status=TaskStatus.done,
+            tenant_id="t-test",
         )
         db.add(task)
         db.commit()
@@ -103,20 +111,20 @@ async def test_cancel_done_task():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        cancel_resp = await client.delete(f"/tasks/{task_id}")
+        cancel_resp = await client.delete(f"/tasks/{task_id}", headers=auth_headers)
         assert cancel_resp.status_code == 409
 
-        get_resp = await client.get(f"/tasks/{task_id}")
+        get_resp = await client.get(f"/tasks/{task_id}", headers=auth_headers)
         assert get_resp.json()["status"] == "done"
 
 
 @pytest.mark.asyncio
-async def test_cancel_not_found():
+async def test_cancel_not_found(auth_headers):
     """测试：任务不存在，取消应返回 404"""
     fake_id = uuid.uuid4()
 
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        cancel_resp = await client.delete(f"/tasks/{fake_id}")
+        cancel_resp = await client.delete(f"/tasks/{fake_id}", headers=auth_headers)
         assert cancel_resp.status_code == 404

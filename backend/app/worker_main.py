@@ -2,7 +2,7 @@ import asyncio
 import signal
 import logging
 
-from app.core.config import QUEUE_BACKEND, WORKER_COUNT
+from app.core.config import WORKER_COUNT
 from app.core.engine import start_engine, stop_engine, get_queue_manager
 from app.core.lease import (
     lease_heartbeat_loop,

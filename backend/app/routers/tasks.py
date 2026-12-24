@@ -1,10 +1,14 @@
 # tasks.py
-import shutil, logging, asyncio, json
+import shutil
+import logging
+import asyncio
+import json
 from fastapi import APIRouter, Depends, File, UploadFile, Header
 from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select, func
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
+from datetime import datetime, timezone
 from app.models import (
     Task,
     TaskCreate,
@@ -111,8 +115,10 @@ async def submit_task(
 
     db.refresh(task)
 
-    # 3. 放入队列（引擎会异步处理）
-    submit_task_to_queue(task)
+    # 3. 放入队列（put 成功 → enqueued_at=now + commit；失败 → 保持 NULL、记日志、照样 202）
+    if await submit_task_to_queue(task):
+        task.enqueued_at = datetime.now(timezone.utc)
+        db.commit()
 
     # 4. return task_id
     return {"task_id": task.id}
@@ -242,7 +248,7 @@ async def delete_task(
 
     try:
         sm.transition_to(TaskStatus.cancelled.value)
-    except TransitionError as e:
+    except TransitionError:
         raise AppError(
             status_code=409,
             code=ErrorCode.TASK_NOT_CANCELLABLE,

@@ -26,6 +26,7 @@ services:
     restart: unless-stopped
 
   backend:
+    image: async-file-processor-backend:${IMAGE_TAG:-latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -50,6 +51,7 @@ services:
     restart: unless-stopped
 
   worker:
+    image: async-file-processor-worker:${IMAGE_TAG:-latest}
     build: ./backend
     command: uv run python -m app.worker_main
     environment:
@@ -70,6 +72,7 @@ services:
     restart: unless-stopped
 
   frontend:
+    image: async-file-processor-frontend:${IMAGE_TAG:-latest}
     build:
       context: ./frontend
       dockerfile: Dockerfile

@@ -1,6 +1,5 @@
 import pytest
 from app.plugins.registry import get_registry, RunnerRegistry
-from app.models import Task
 
 
 async def mock_runner(task, db):

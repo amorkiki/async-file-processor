@@ -1,13 +1,14 @@
 import { File } from "lucide-react";
+import type { VariantProps } from "class-variance-authority"
 import { Progress } from '@/components/ui/progress';
-import { Badge } from '@/components/ui/badge';
+import { Badge, badgeVariants } from '@/components/ui/badge';
 import CancelTaskButton from "@/components/CancelTaskButton"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import type { TaskOut } from "@/api/schema"
+import type { TaskOut, TaskStatus } from "@/api/schema"
 
 interface TaskItemProps {
   task: TaskOut
@@ -15,7 +16,9 @@ interface TaskItemProps {
   cancellingIds: Set<string>
 }
 
-const statusConfig = {
+type BadgeVariant = NonNullable<VariantProps<typeof badgeVariants>["variant"]>
+
+const statusConfig: Record<TaskStatus, { label: string; variant: BadgeVariant }> = {
   pending: { label: '等待中', variant: 'ghost' },
   running: { label: '运行中', variant: 'outline' },
   done: { label: '已完成', variant: 'default' },
@@ -50,7 +53,7 @@ function TaskItem({ task, onCancel, cancellingIds }: TaskItemProps) {
           </Badge>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
-          <Badge variant={config.variant as any}>
+          <Badge variant={config.variant as BadgeVariant}>
             {config.label}
           </Badge>
           <span className="text-xs text-muted-foreground">

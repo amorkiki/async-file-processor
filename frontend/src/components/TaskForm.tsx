@@ -72,7 +72,7 @@ function TaskForm({ onSubmit, loading }: TaskFormProps) {
 
   const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    let params = {}
+    let params;
     if (isDownload && url.trim()) {
       params = { url: url.trim() }
     } else if (!isDownload && filePath.trim()) {
