@@ -81,11 +81,21 @@ def _discover_plugins():
 @pytest.fixture(scope="session", autouse=True)
 def _seed_test_tenant(test_engine):
     from sqlmodel import Session
-    from app.models import Tenant
+    from app.models import Tenant, User
 
     with Session(test_engine) as s:
         s.add(Tenant(id="t-test", name="测试租户"))
         s.add(Tenant(id="t-test2", name="测试租户2"))
+        s.add(
+            User(
+                id="test-admin",
+                email="test-admin@example.com",
+                password_hash="x",
+                tenant_id="t-test",
+                role="admin",
+                token_version=0,
+            )
+        )
         s.commit()
     yield
 

@@ -2,7 +2,7 @@ import jwt
 from fastapi import Depends
 from sqlalchemy.orm import Session
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from app.models import CurrentUser
+from app.models import CurrentUser, User
 from app.core.config import JWT_SECRET, JWT_ALGORITHM
 from app.core.db import get_session
 from app.core.errors import AppError, ErrorCode
@@ -42,6 +42,22 @@ def get_current_user(
         )
 
     db.info["tenant_id"] = payload["tenant_id"]
+
+    user = db.get(User, payload["sub"])
+    if user is None:
+        raise AppError(
+            status_code=401,
+            code=ErrorCode.UNAUTHENTICATED,
+            message="用户不存在",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if payload.get("ver", 0) != user.token_version:
+        raise AppError(
+            status_code=401,
+            code=ErrorCode.UNAUTHENTICATED,
+            message="登录已失效，请重新登录",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     return CurrentUser(
         sub=payload["sub"], tenant_id=payload["tenant_id"], role=payload["role"]

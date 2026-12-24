@@ -101,6 +101,7 @@ async def login(payload: LoginIn, db: Session = Depends(get_session)) -> TokenOu
         "tenant_id": user.tenant_id,
         "role": user.role,
         "exp": datetime.now(timezone.utc) + timedelta(minutes=JWT_EXPIRE_MINUTES),
+        "ver": user.token_version,
     }
     token = jwt.encode(payload_claims, JWT_SECRET, algorithm=JWT_ALGORITHM)
     return TokenOut(access_token=token)
@@ -129,7 +130,11 @@ async def change_pwd(
         payload.new_password.encode(), bcrypt.gensalt(rounds=12)
     ).decode()
 
-    db.execute(update(User).where(User.id == row.id).values(password_hash=new_hash))
+    db.execute(
+        update(User)
+        .where(User.id == row.id)
+        .values(password_hash=new_hash, token_version=User.token_version + 1)
+    )
     db.commit()
 
 

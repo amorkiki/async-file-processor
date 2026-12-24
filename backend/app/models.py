@@ -46,6 +46,7 @@ class User(SQLModel, table=True):
         sa_type=sa.DateTime(timezone=True),
         nullable=False,
     )
+    token_version: int = Field(default=0, nullable=False)
 
 
 class RegisterIn(BaseModel):
