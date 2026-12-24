@@ -1,6 +1,6 @@
-import logging
 import asyncio
-from fastapi import FastAPI, HTTPException, Request
+from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
@@ -16,11 +16,9 @@ from app.core.progress_bus import poll_loop
 from app.core.errors import AppError, ErrorCode
 from app.core.db import AdminSessionLocal
 from app.core.lease import unenqueued_loop
+from app.core.logging_config import setup_logging
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)-5s %(name)s | %(message)s",
-)
+setup_logging()
 
 
 @asynccontextmanager
@@ -89,6 +87,12 @@ async def root():
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+# ------------------- 指标模块 -------------------
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 # ------------------- 全局异常处理 -------------------

@@ -2,9 +2,10 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from collections import defaultdict
-from sqlalchemy import select
+from sqlalchemy import select, func
 from app.core.db import AdminSessionLocal
-from app.models import Task
+from app.models import Task, TaskStatus
+from app.core.metrics import tasks_pending
 
 logger = logging.getLogger(__name__)
 
@@ -75,9 +76,24 @@ async def _query_changed(since: datetime) -> dict[str, dict]:
     }
 
 
+def _refresh_pending_gauge() -> int:
+    with AdminSessionLocal() as db:
+        cnt = (
+            db.execute(
+                select(func.count())
+                .select_from(Task)
+                .where(Task.status == TaskStatus.pending)
+            ).scalar()
+            or 0
+        )
+    tasks_pending.set(cnt)
+    return cnt
+
+
 # 轮询器
 async def _one_round():
     global _last_ts
+    _refresh_pending_gauge()
     if _last_ts is None:
         _last_ts = datetime.now(timezone.utc)
         return

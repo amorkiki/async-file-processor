@@ -24,6 +24,7 @@ class WorkerPool:
         lease_registry: LeaseRegistryProtocol,
         retry_policy: RetryPolicyProtocol,
         process_id: str,
+        on_task_finished: Optional[Callable[[str], None]] = None,
     ):
         self.queue_manager = queue_manager
         self.session_factory = session_factory
@@ -37,6 +38,7 @@ class WorkerPool:
         self.retry_policy = retry_policy
         self._workers: List[asyncio.Task] = []
         self._worker_instances: List[Worker] = []
+        self.on_task_finished = on_task_finished
 
     async def start(self) -> None:
         for i in range(self.worker_count):
@@ -51,6 +53,7 @@ class WorkerPool:
                 lease_registry=self.lease_registry,
                 process_id=self.process_id,
                 retry_policy=self.retry_policy,
+                on_task_finished=self.on_task_finished,
             )
             self._worker_instances.append(worker)
             task = asyncio.create_task(worker.run())

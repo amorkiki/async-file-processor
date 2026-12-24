@@ -8,6 +8,7 @@ from app.core.config import QUEUE_BACKEND
 from app.core.lease import get_lease_registry
 from app.core.runtime import PROCESS_ID
 from app.core.retry import RetryPolicy
+from app.core.metrics import task_finished_total
 from app.models import Task
 from app.plugins.registry import get_runner
 from app.adapters.task_adapter import TaskAdapter
@@ -39,6 +40,10 @@ def get_queue_manager() -> QueueBackend:
 
 def get_retry_policy() -> RetryPolicy:
     return RetryPolicy()
+
+
+def _on_finished(status: str) -> None:
+    task_finished_total.labels(status=status).inc()
 
 
 def create_worker_pool(worker_count: int = 3) -> WorkerPool:
@@ -81,6 +86,7 @@ def create_worker_pool(worker_count: int = 3) -> WorkerPool:
         lease_registry=lease_registry,
         process_id=PROCESS_ID,
         retry_policy=retry_policy,
+        on_task_finished=_on_finished,
     )
 
 
