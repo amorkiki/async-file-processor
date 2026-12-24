@@ -53,7 +53,7 @@ services:
   worker:
     image: async-file-processor-worker:${IMAGE_TAG:-latest}
     build: ./backend
-    command: uv run python -m app.worker_main
+    command: python -m app.worker_main
     environment:
       <<: *app-env
       DB_POOL_SIZE: 3
