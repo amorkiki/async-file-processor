@@ -1,9 +1,9 @@
 x-app-env: &app-env
-  DATABASE_URL: postgresql+psycopg://app_client:app_client_dev_pw@db:5432/${POSTGRES_DB}
-  ADMIN_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+  DATABASE_URL: postgresql+psycopg://app_client:app_client_dev_pw@db:5432/${POSTGRES_DB:?POSTGRES_DB is required}
+  ADMIN_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?POSTGRES_USER is required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:?POSTGRES_DB is required}
   REDIS_URL: redis://redis:6379/0
-  QUEUE_BACKEND: ${QUEUE_BACKEND}
-  JWT_SECRET: ${JWT_SECRET}
+  QUEUE_BACKEND: ${QUEUE_BACKEND:?QUEUE_BACKEND is required}
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
   WORKER_COUNT: 3
 
 services:
@@ -13,9 +13,9 @@ services:
     ports:
       - "5432:5432"
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
