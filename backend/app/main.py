@@ -79,10 +79,16 @@ app.include_router(auth.router)
 app.include_router(admin.router)
 
 
-# ------------------- 根路径（健康检查） -------------------
+# ------------------- 根路径 -------------------
 @app.get("/")
 async def root():
     return {"message": "Async File Processor API"}
+
+
+# ------------------- 健康检查 -------------------
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
 
 
 # ------------------- 全局异常处理 -------------------

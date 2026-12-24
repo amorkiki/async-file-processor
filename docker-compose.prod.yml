@@ -1,0 +1,43 @@
+services:
+  db:
+    ports: !reset []
+    networks: [ data ]
+
+  backend:
+    ports: !reset []
+    volumes: !override
+      - appdata:/app/data
+    networks: [ edge, data ]
+    healthcheck:
+      test: [ "CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\"" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    volumes: !override
+      - appdata:/app/data
+    networks: [ data ]
+
+  frontend:
+    ports: !override [ "8080:80" ]
+    networks: [ edge ]
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  redis:
+    networks: [ data ]
+
+networks:
+  edge:
+  data:
+
+volumes:
+  appdata:
