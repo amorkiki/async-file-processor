@@ -41,6 +41,7 @@ class Worker(Generic[T]):
         lease_registry: LeaseRegistryProtocol,
         process_id: str,
         retry_policy: RetryPolicyProtocol,
+        on_task_finished: Optional[Callable[[str], None]] = None,
     ):
         self.queue_manager = queue_manager
         self.session_factory = session_factory
@@ -53,6 +54,7 @@ class Worker(Generic[T]):
         self.process_id = process_id
         self.retry_policy = retry_policy
         self._running = False
+        self.on_task_finished = on_task_finished
 
     async def run(self) -> None:
         """启动 Worker 循环"""
@@ -212,6 +214,8 @@ class Worker(Generic[T]):
                             f"不可重试或已达上限（第 {attempt} 次）: {type(e).__name__}: {e}",
                         )
                         db.commit()
+                        if self.on_task_finished:
+                            self.on_task_finished("failed")
                 except TransitionError as exc:
                     logger.warning("状态转移被拒: %s", exc)
                     pass
@@ -226,6 +230,8 @@ class Worker(Generic[T]):
                     sm.transition_to(BaseTaskStatus.done.value)
                     db_task.update_status(BaseTaskStatus.done, "任务完成")
                     db.commit()
+                    if self.on_task_finished:
+                        self.on_task_finished("done")
                     logger.info(
                         f"✅ Worker {self.worker_id}: 任务 {memory_task.id} 已完成"
                     )

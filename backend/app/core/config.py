@@ -44,6 +44,8 @@ WORKER_COUNT = _read_int_env("WORKER_COUNT", default=3)
 JWT_SECRET = os.getenv("JWT_SECRET")
 if not JWT_SECRET:
     raise RuntimeError("JWT_SECRET 未设置：在 .env 里加一行，并确认 compose 已注入")
+if len(JWT_SECRET) < 32:
+    raise RuntimeError("JWT_SECRET 长度必须 ≥ 32（生产密钥不能太短）")
 
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = _read_int_env(
@@ -64,6 +66,8 @@ if _queue_backend not in ("memory", "redis"):
         f"QUEUE_BACKEND 只能是 memory 或 redis，当前为 {_queue_backend!r}"
     )
 QUEUE_BACKEND = _queue_backend
+if QUEUE_BACKEND == "redis" and not os.getenv("REDIS_URL"):
+    raise RuntimeError("QUEUE_BACKEND=redis 时 REDIS_URL 必填")
 
 DB_POOL_SIZE = _read_int_env("DB_POOL_SIZE", 5)
 DB_MAX_OVERFLOW = _read_int_env("DB_MAX_OVERFLOW", 10)

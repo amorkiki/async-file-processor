@@ -94,7 +94,14 @@ async def update_user_role(
             status_code=404, code=ErrorCode.USER_NOT_FOUND, message="user not found"
         )
 
-    db.execute(update(User).where(User.id == user_id).values(role=body.role))
+    db.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(
+            role=body.role,
+            token_version=User.token_version + 1,
+        )
+    )
     db.commit()
     await get_redis().delete(me_key(user_id))
 

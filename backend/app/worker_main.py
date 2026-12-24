@@ -1,7 +1,7 @@
 import asyncio
 import signal
 import logging
-
+from prometheus_client import start_http_server
 from app.core.config import WORKER_COUNT
 from app.core.engine import start_engine, stop_engine, get_queue_manager
 from app.core.lease import (
@@ -13,11 +13,10 @@ from app.core.lease import (
 )
 from app.core.db import SessionLocal, AdminSessionLocal
 from app.plugins.discovery import discover_plugins
+from app.core.logging_config import setup_logging
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)-5s %(name)s | %(message)s",
-)
+setup_logging()
+start_http_server(9101)
 
 logger = logging.getLogger(__name__)
 
