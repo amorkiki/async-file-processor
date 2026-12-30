@@ -60,6 +60,8 @@ async def run_archive(task: Task, db: Session) -> None:
             )
 
     task.message = f"已归档 {len(entries)} 条"
+    task.progress = 100
+    task.result_path = str(path)  # md 文件
     db.commit()
 
 

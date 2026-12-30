@@ -27,6 +27,15 @@ function TaskForm({ onSubmit, loading }: TaskFormProps) {
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isDownload = type === 'download';
+  const [source, setSource] = useState('mock');
+  const isProcess = type === 'process';
+  const isArchive = type === 'archive';
+  const needsFile = isProcess || (isArchive && source !== 'mock');
+  const accept = isProcess
+    ? ".pdf,.docx,.doc,.txt,.md,.csv,.json"
+    : isArchive && source === "douyin_export"
+      ? ".json"
+      : ".csv";
 
   const handleTypeChange = (val: string) => setType(val);
 
@@ -75,8 +84,20 @@ function TaskForm({ onSubmit, loading }: TaskFormProps) {
     let params;
     if (isDownload && url.trim()) {
       params = { url: url.trim() }
-    } else if (!isDownload && filePath.trim()) {
+    } else if (isProcess && filePath.trim()) {
       params = { file_path: filePath.trim(), source_name: fileName };
+    } else if (isArchive) {
+      if (source === 'mock') {
+        params = { source };
+      } else if (filePath.trim()) {
+        const isJson = fileName.toLowerCase().endsWith(".json");
+        if (source === "douyin_export" && !isJson) { toast.error("douyin_export 需要 .json"); return; }
+        if (source === "official_export" && !fileName.toLowerCase().endsWith(".csv")) { toast.error("official_export 需要 .csv"); return; }
+        params = { source, file_path: filePath.trim(), source_name: fileName };
+      } else {
+        toast.error('请上传归档文件（.json / .csv）');
+        return;
+      }
     } else {
       toast.error(type === 'download' ? '请输入下载链接' : '请输入文件路径');
       return;
@@ -112,6 +133,10 @@ function TaskForm({ onSubmit, loading }: TaskFormProps) {
                   <RadioGroupItem value="process" id="process" className="border-2 data-[state=checked]:border-black data-[state=checked]:bg-black data-[state=checked]:text-white" />
                   <Label htmlFor="process" className="cursor-pointer">Process</Label>
                 </div>
+                <div className="flex items-center gap-2">
+                  <RadioGroupItem value="archive" id="archive" className="border-2 data-[state=checked]:border-black data-[state=checked]:bg-black data-[state=checked]:text-white" />
+                  <Label htmlFor="archive" className="cursor-pointer">Archive</Label>
+                </div>
               </RadioGroup>
             </div>
             {/* download */}
@@ -125,10 +150,25 @@ function TaskForm({ onSubmit, loading }: TaskFormProps) {
                 disabled={loading}
               />
             </div>
+            {/* archive */}
+            {isArchive && (
+              <div className="space-y-2">
+                <Label htmlFor="archive-source">来源（source）</Label>
+                <select id="archive-source" value={source} onChange={(e) => {
+                  setSource(e.target.value);
+                  handleClearFile();
+                }}
+                  className="w-full rounded-md border bg-background px-3 py-2 text-sm">
+                  <option value="mock">mock</option>
+                  <option value="douyin_export">douyin_export</option>
+                  <option value="official_export">official_export</option>
+                </select>
+              </div>
+            )}
             {/* process */}
-            <div className="space-y-2" hidden={isDownload}>
+            <div className="space-y-2" hidden={!needsFile}>
               <Label htmlFor="file-upload">文件</Label>
-              <div className="flex items-center gap-2" hidden={isDownload}>
+              <div className="flex items-center gap-2" hidden={!needsFile}>
                 {fileName ? (
                   <div className="flex-1 flex min-w-0 items-center border rounded-md px-3 py-2 bg-muted/50 gap-2">
                     <Tooltip>
@@ -170,11 +210,10 @@ function TaskForm({ onSubmit, loading }: TaskFormProps) {
                   ref={fileInputRef}
                   onChange={handleFileChange}
                   className="hidden"
-                  accept=".pdf,.docx,.doc,.txt,.md,.csv,.json"
+                  accept={accept}
                 />
               </div>
             </div>
-
           </div>
           <Button type="submit" className="w-full" disabled={loading}>
             {isUploading ? '上传中...' : loading ? '提交中...' : '提交任务'}
