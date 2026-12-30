@@ -1,354 +1,168 @@
 # 架构说明（ARCHITECTURE）
 
-> 本文档记录项目的目录结构、核心概念、数据流和扩展方式。
+> 写给第一次读这个仓库的人：它由哪几层组成、一次任务怎么走、为什么这样设计。
+> 部署/运维见 [DEPLOY.md](./DEPLOY.md)；启动步骤见 [README.md](./README.md)。
 
----
+## 1. 四层 + 观测
 
-## 一、项目定位
-
-**异步文件处理平台** 是一个支持异步任务提交、进度查询、历史管理的全栈应用。
-
-核心设计目标：**通用异步任务引擎可剥离、可复用**。
-- `backend/fastapi_async_lib/` 是零业务依赖的通用引擎。
-- `backend/app/` 是业务层，通过适配器与引擎通信。
-
----
-
-## 二、技术栈
-
-| 层级 | 技术 | 说明 |
-| :--- | :--- | :--- |
-| 后端框架 | FastAPI + Uvicorn | 异步 Web 框架 |
-| ORM | SQLModel + SQLAlchemy | 数据库映射 |
-| 数据库 | SQLite | 开发环境用；生产可换 PostgreSQL |
-| 异步队列 | asyncio.Queue + Worker 协程 | 单进程内任务调度 |
-| 文件存储 | 本地 `data/uploads/` + `data/output/` | 后续可接 S3 |
-| 前端框架 | React + TypeScript + Vite | 组件化开发 |
-| UI 组件 | Shadcn + Tailwind CSS | 设计系统 |
-| HTTP 客户端 | axios | 封装统一错误处理 |
-| 部署 | Docker + Docker Compose | 一键启动 |
-
----
-
-## 三、后端分层架构（六层）
-
-| 层 | 目录 | 职责 | 依赖方向 |
-| :--- | :--- | :--- | :--- |
-| ① 契约层 | `fastapi_async_lib/schemas/` | 定义 `BaseTask` 协议 | 无依赖 |
-| ② 通用引擎层 | `fastapi_async_lib/engine/` | 队列、Worker、状态机 | 仅依赖契约层 |
-| ③ 适配层 | `app/adapters/` | 将业务模型适配为引擎协议 | 依赖 ① + `app/models` |
-| ④ 业务层 | `app/plugins/` | 具体业务执行器（download/process） | 依赖 `app/models` |
-| ⑤ 集成层 | `app/core/engine.py` | 依赖注入，组装一切 | 依赖 ②③④ |
-| ⑥ 入口层 | `app/routers/` | HTTP 接口 | 依赖 ⑤ |
-
-**核心原则**：`fastapi_async_lib` 完全不导入 `app/`，两者通过 `BaseTask` 协议解耦。
-
----
-
-## 四、核心概念
-
-### 1. 任务（Task）
-数据库中的一行记录，包含：
-- `id`：UUID 主键
-- `type`：`download` / `process`
-- `params`：任务参数（JSON）
-- `status`：`pending` / `running` / `done` / `failed` / `cancelled`
-- `progress`：0~100
-- `message`：当前状态描述
-- `result_path`：结果文件路径（成功后）
-
-### 2. 队列（QueueManager）
-封装 `asyncio.Queue`，单进程内存队列。
-- `put(task)`：入队
-- `get(timeout=1.0)`：出队
-- `task_done()`：标记处理完成
-
-未来可替换为 Redis，只需重写 `QueueManager`，Worker 无感知。
-
-### 3. Worker（worker.py）
-一个异步协程，从队列取任务并执行：
-1. 从队列取出任务
-2. 从数据库读取最新状态
-3. 用状态机锁定为 `running`
-4. 调用业务执行器（通过注册表获取）
-5. 根据结果置为 `done` / `failed` / `cancelled`
-
-Worker **不关心** 具体业务逻辑，只负责调度。
-
-### 4. WorkerPool（worker_pool.py）
-管理 N 个 Worker 协程的启动/停止。项目启动时创建 3 个 Worker。
-
-### 5. 状态机（state_machine.py）
-校验状态转换合法性。
-
-合法转换：
-```
-pending → running, cancelled
-running → done, failed, cancelled
-终态（done/failed/cancelled）→ 不可再转
+```mermaid
+flowchart LR
+    B[浏览器] -->|":8080 /api"| N[nginx]
+    N -->|"proxy_pass /api/"| A[FastAPI API]
+    A -->|"[服务端] 认证 · RBAC · RLS · 限流"| A
+    A -->|INSERT task pending| DB[(PostgreSQL)]
+    A -->|LPUSH| Q[(Redis 队列)]
+    W[worker ×3<br/>独立进程] -->|BLMOVE| Q
+    W -->|"claim · 进度 · 终态"| DB
+    A -->|"SSE /tasks/events"| B
+    A -->|"GET /tasks/{id}/result"| B
+    P[Prometheus] -->|"scrape /metrics"| A
+    P -->|"scrape :9101"| W
+    G[Grafana] --> P
 ```
 
-任何非法转换都会抛出 `TransitionError`。
+| 层 | 技术 | 代码 | 职责 |
+| :-- | :-- | :-- | :-- |
+| **前端** | React · Vite · nginx | `frontend/` | 登录 · 建任务 · 实时进度 · 下载；nginx 把 `/api/` 反代到 backend（同源，不用 CORS） |
+| **API** | FastAPI · SQLModel | `backend/app/` | 认证、授权、参数校验、写 task、入队、SSE、下载、admin |
+| **Worker** | 独立进程（`python -m app.worker_main`） | `backend/fastapi_async_lib/` + `app/core/` | 领任务、执行插件、写进度 / 终态、重试、租约 |
+| **数据** | PostgreSQL · Redis | `backend/alembic` · `app/models.py` | DB = 真相；Redis = 队列 + 进度通知 + 限流 + me 缓存 |
+| **观测** | Prometheus · Grafana | `observability/` | `/metrics`、任务吞吐 / 积压看板 |
 
-### 6. 适配器（TaskAdapter）
-将 SQLModel 的 `Task` 模型包装成引擎认识的 `BaseTask` 协议：
+入口：应用 `:8080` · Grafana `:3001` · Prometheus `:9090`（`docker-compose.prod.yml` 只暴露这三个）。
 
-```python
-class TaskAdapter:
-    def __init__(self, task: Task, db: Session): ...
-    @property
-    def id(self) -> str: ...
-    @property
-    def status(self) -> BaseTaskStatus: ...
-    def update_status(self, status, message): ...
-    def update_progress(self, progress, message): ...
+## 2. 一次任务的数据流
+
+```mermaid
+sequenceDiagram
+    participant B as 浏览器
+    participant N as nginx :8080
+    participant A as API
+    participant D as PostgreSQL
+    participant R as Redis
+    participant W as worker
+    B->>N: POST /api/tasks/ + Bearer JWT
+    N->>A: POST /tasks/
+    A->>A: get_current_user · RLS · 限流 · 幂等键
+    A->>D: INSERT task (status=pending)
+    A->>R: LPUSH queue:tasks
+    A-->>B: 202 {task_id}
+    W->>R: BLMOVE queue:tasks → queue:processing
+    W->>D: UPDATE pending→running（条件更新）
+    W->>D: progress 30 → 70 → 100
+    W->>D: status=done · result_path
+    W->>R: LREM queue:processing
+    A-->>B: SSE /tasks/events（1s 轮询 DB → 按 tenant fanout）
+    B->>A: GET /api/tasks/{id}/result
 ```
 
-### 7. 插件注册表（registry.py）
-通过 RunnerRegistry 类维护 TaskType -> TaskRunnerFn 的映射，并提供全局单例 get_registry() 和便捷函数 get_runner()。
+### 2.1 提交
 
-执行器类型定义为：
+1. 浏览器 `/api/tasks/` → nginx → `backend:8000/tasks/`（**同源**：`/api` 前缀被剥掉）。
+2. `get_current_user` 解 JWT（HS256）；查 user，比对 **`ver` claim = `users.token_version`**（不一致 → 401）。
+3. `get_session` 把 `tenant_id` 写进 `db.info` → `after_begin` 监听器 `SET LOCAL` → **PostgreSQL RLS** 按租户隔离。
+4. **限流**（Redis token bucket，per tenant：`RATE_LIMIT_RATE` / `RATE_LIMIT_BURST`）→ 超了 429 `rate_limited`；队列长度 ≥ `QUEUE_MAX_LENGTH` → 429 `queue_full`。
+5. 可选 **`Idempotency-Key`**：同租户同 key 且同 payload → 返回原 `task_id`；不同 payload → 409 `idempotency_conflict`（唯一部分索引兜底）。
+6. `INSERT task`（`status=pending`，`tenant_id`…）→ `commit`。
+7. `await submit_task_to_queue(task)`：`LPUSH queue:tasks` 成功 → `task.enqueued_at = now` → commit（失败：`enqueued_at` 保持 NULL，由 `rescan_unenqueued` 周期重投）。
+8. 返回 `{"task_id": …}`。
 
-`TaskRunnerFn = Callable[[Task, Session], Awaitable[None]]`
+### 2.2 worker 领任务
 
-RunnerRegistry 提供以下方法：
+- `RedisQueueManager`：`BLMOVE queue:tasks → queue:processing`（**取走不删**，进「在途」列表，`task_done` 才 `LREM`）。
+- `_claim`：**条件更新** `pending → running`（跨进程唯一裁判；抢不到就跳过）。
+- 记借约：`lease_registry` + `lease_owner`；**heartbeat 每 3s**，**lease 8s**（`HEARTBEAT_SECONDS` / `LEASE_SECONDS`）。
+- `_execute` → `task_runner`（app 的 `TaskAdapter` → 插件 runner），插件写 `progress` / `message` / `result_path`。
+- 终态：状态机 `running → done`，`commit` 后调 **`on_task_finished("done")`**（app 注入的回调 → `task_finished_total.inc()`）→ `task_done()`（从 `processing` 移除）→ 释放租约。
 
-`register(task_type, runner)`：注册执行器
+### 2.3 失败 · 重试 · 崩溃恢复
 
-`get(task_type)`：获取执行器
+- 插件抛异常 → `RetryPolicy`（`RETRY_MAX_ATTEMPTS=3` · base 5s · max 60s · jitter）→ 写 `next_retry_at`，`retry_loop` 到点重投。
+- 达上限 → 终态 `failed` + `on_task_finished("failed")`。
+- **租约过期**（worker 挂了）→ `reclaim_loop` 把 `running` 回收为 `pending` 重投。
+- `enqueued_at IS NULL` 的 pending → `rescan_unenqueued` 重投。
+- ⇒ 语义是 **at-least-once**：同一任务可能被跑多次 → 业务侧靠 **按 task id 覆盖写** + 幂等键，不依赖“只跑一次”。
 
-`has(task_type)`：判断某类型是否已注册
+### 2.4 进度（SSE）
 
-`list()`：列出所有已注册的任务类型
+- `GET /tasks/events`（要 JWT）→ `progress_bus.register(tenant_id)` 建一个队列，SSE 流式返回。
+- **backend 的 `poll_loop` 每 1s**：`SELECT … WHERE updated_at >= last_ts` → 和上一轮快照 diff → 变化 → fanout 给该租户的订阅者。
+- **DB 是真相**：事件只是“通知去刷新”；断线重连后前端先拉快照再续流。
 
-核心代码：
+### 2.5 下载 · 取消 · 管理
 
-```python
-class RunnerRegistry:
-    def __init__(self):
-        self._runners: Dict[TaskType, TaskRunnerFn] = {}
+| 动作 | 接口 | 要点 |
+| :-- | :-- | :-- |
+| 下载结果 | `GET /tasks/{id}/result` | RLS 查 task；`done` 且有 `result_path` → `FileResponse` |
+| 取消 | `DELETE /tasks/{id}` | 状态机 → `cancelled`；worker 协作式（提交前检查） |
+| 上传 | `POST /tasks/upload` | 文件名落盘 → `file_path` 给后续 Process/Archive 用 |
+| 管理员 | `/admin/tasks` · `/admin/users/{id}/role` · `DELETE /admin/users/{id}` | 改 role / 改密码 → `token_version += 1` → 旧 JWT 立即 401 |
 
-    def register(self, task_type: TaskType, runner: TaskRunnerFn) -> None:
-        self._runners[task_type] = runner
+## 3. 模块地图
 
-    def get(self, task_type: TaskType) -> Optional[TaskRunnerFn]:
-        return self._runners.get(task_type)
-
-    def has(self, task_type: TaskType) -> bool:
-        return task_type in self._runners
-
-    def list(self) -> list:
-        return list(self._runners.keys())
-```
-全局单例与默认注册：
-
-```python
-_registry: Optional[RunnerRegistry] = None
-
-def get_registry() -> RunnerRegistry:
-    """获取全局注册表单例"""
-    global _registry
-    if _registry is None:
-        _registry = RunnerRegistry()
-        # 自动注册默认执行器
-        _registry.register(TaskType.download, run_download)
-        _registry.register(TaskType.process, run_process)
-    return _registry
-
-def get_runner(task_type: TaskType) -> Optional[TaskRunnerFn]:
-    """便捷方法：获取执行器"""
-    return get_registry().get(task_type)
-```
-新增任务类型时，不再修改 RUNNERS 字典，而是在 get_registry() 首次初始化时增加一行 register 调用。例如：
-
-```python
-_registry.register(TaskType.compress, run_compress)
-```
-这样引擎层、路由层、队列层依然无需改动，只新增业务执行器并注册即可。
-
----
-
-## 五、数据流（提交任务）
-
-```
-用户点击「提交任务」
-    │
-    ▼
-前端 POST /tasks/ (TaskCreate)
-    │
-    ▼
-routers/tasks.py: submit_task()
-    ├─ 创建 Task 记录，状态 pending
-    ├─ db.commit()
-    └─ submit_task_to_queue(task)
-         │
-         ▼
-    QueueManager.put(task)  ──► 队列
-                                  │
-                                  ▼
-                        Worker 取出任务
-                                  │
-                                  ▼
-                        状态机: pending → running
-                                  │
-                                  ▼
-                        registry.get(type) → runner
-                                  │
-                                  ▼
-                     run_download / run_process
-                                  │
-                          （协作式取消检查点）
-                                  │
-                                  ▼
-                        状态机: running → done/failed
-                                  │
-                                  ▼
-                        前端轮询 GET /tasks/ 看到结果
+```text
+backend/
+  app/
+    routers/        auth.py · tasks.py · admin.py
+    core/           config · db · deps · errors · security · engine
+                    retry · lease · progress_bus · metrics · logging_config
+                    ratelimit · redis_client
+    plugins/        process_ai.py · archive.py · download.py · registry.py · discovery.py
+    adapters/source/  base(Protocol) · mock · douyin_archive · official_export
+    models.py       Tenant · User · Task · 各种 Schema
+  fastapi_async_lib/   通用异步引擎（零业务依赖）
+    engine/         queue_manager · redis_queue_manager · worker · worker_pool
+                    state_machine · retry_policy · lease_registry · task_adapter
+  alembic/          迁移
+  scripts/          seed_demo.py · bench_stress.py · …
+  tests/            66 条
+frontend/src/       api/ · components/ · App.tsx
+observability/      prometheus.yml · grafana provisioning + dashboard
+docker-compose.yml         dev（bind 挂载）
+docker-compose.prod.yml    生产叠加（!reset / !override）
+deploy.sh                  一条命令：migrate → up -d
 ```
 
----
+## 4. 关键取舍
 
-## 六、如何新增一种任务类型
+| # | 决定 | 放弃了什么 / 代价 |
+| :-- | :-- | :-- |
+| 1 | **引擎与业务分开**：`fastapi_async_lib` 不知道 Task；靠 `TaskAdapter` / `PLUGIN` 注册接入 | 多一层间接；加新类型 = 写插件 + 注册 |
+| 2 | **队列用 Redis list**（`queue:tasks` + `queue:processing`，`BLMOVE`） | 跨进程、重启不丢；但语义是 **at-least-once** |
+| 3 | **lease + heartbeat + reclaim** | 崩溃后最多等 `LEASE_SECONDS`（8s）回收 → 精确一次要靠幂等 |
+| 4 | **状态机** 管合法迁移（pending→running→done/failed/cancelled） | 不会出现“done 又变 running”的脏写；多一层 TransitionError 处理 |
+| 5 | **`Idempotency-Key`** + 唯一部分索引 | 客户端重发不会重复建任务；同 key 不同 payload → 409 |
+| 6 | **DB 是真相，SSE 只是通知** | 断线重连先拉快照；SSE 丢了也不影响正确性（1s 采样 → 短任务可能 0→100） |
+| 7 | **JWT + RBAC + RLS 三道墙** + `token_version` 让旧 token 立刻失效 | 每次请求多查一次 user；改角色 / 改密码要 bump |
+| 8 | **观测**：JSON 日志 + Counter / Gauge；**指标回调注入**（库不 import app）；backend `/metrics` + worker `:9101` 两个端点 | 指标 registry 是进程内的 → Prometheus 抓两个 |
+| 9 | **迁移**：`deploy.sh` 先 `alembic upgrade head` → 再 `up -d`；只做 **expand→contract** | 不放应用启动（backend/worker 双抢）；生产不 `downgrade` |
+| 10 | **限流**：Redis token bucket / 租户；队列长度保护 | 单租户默认 1/s burst 10 → 这是配置上限，不是容量；容量瓶颈在 worker（实测 ~18 个/s） |
 
-以新增 `compress`（压缩）任务为例：
+## 5. 数据模型（要点）
 
-### 步骤 1：编写执行器 `app/plugins/compress.py`
+| 表 | 关键列 |
+| :-- | :-- |
+| `tenant` | id · name |
+| `users` | email · password_hash（bcrypt）· tenant_id · role(admin/member) · **token_version** |
+| `task` | id · tenant_id · type · params(JSONB) · **status** · progress · message · result_path · attempt · next_retry_at · enqueued_at · idempotency_key |
+| 索引 | `(tenant_id, idempotency_key)` unique（部分）· running 的 lease 索引 · `(status, created_at)` · retry 索引 |
+| 约束 | `ck_status_valid` · `ck_user_role_valid` |
 
-```python
-import asyncio
-from sqlmodel import Session
-from app.models import Task, TaskStatus
-from app.core.config import OUTPUT_DIR
+## 6. 边界（没做 / 已知）
 
-async def run_compress(task: Task, db: Session) -> None:
-    file_path = task.params.get("file_path")
-    if not file_path:
-        raise ValueError("缺少 file_path")
+- 镜像不推 registry、无 CD；回滚靠本地旧 image tag（`IMAGE_TAG=<旧 sha>`）。
+- 单机 compose：无多副本；多副本需要 migrate job + 锁。
+- at-least-once（没有 exactly-once）；靠幂等与覆盖写兜。
+- 无日志聚合 / 无告警 / 无 HTTP 延迟 histogram。
+- SSE 1s 采样：极短任务只看到 0→100。
+- 前端没有注册页：演示账号靠 `scripts/seed_demo.py`。
 
-    task.progress = 10
-    task.message = "准备压缩..."
-    db.commit()
+## 7. 怎么加一种任务类型（不改引擎）
 
-    await asyncio.sleep(1)
+1. `app/plugins/<name>.py`：写 `async def run_xxx(task, db)`，末尾 `PLUGIN = {"name": "<type>", "runner": run_xxx}`。
+2. 启动时 `discover_plugins()` 自动发现 → 注册到 registry。
+3. 前端 `TaskForm` 加该类型（+ 它需要的参数）。
+4. 补测试（状态机 / 类型校验），跑 `uv run pytest -q`。
 
-    db.refresh(task)
-    if task.status == TaskStatus.cancelled:
-        return
-
-    result_path = OUTPUT_DIR / f"{task.id}.zip"
-
-    task.progress = 100
-    task.message = "压缩完成"
-    task.result_path = str(result_path)
-    db.commit()
-```
-
-### 步骤 2：注册执行器 
-
-```python
-# app/plugins/registry.py
-from app.plugins.compress import run_compress
-
-# 在 get_registry() 中增加：
-_registry.register(TaskType.compress, run_compress)
-```
-
-### 步骤 3：前端添加选项
-
-在 `frontend/src/components/TaskForm.tsx` 的 `RadioGroup` 中添加：
-
-```tsx
-<div className="flex items-center gap-2">
-  <RadioGroupItem value="compress" id="compress" />
-  <Label htmlFor="compress" className="cursor-pointer">Compress</Label>
-</div>
-```
-
-### 步骤 4：后端类型定义（可选）
-
-在 `app/models.py` 的 `TaskType` 枚举中添加 `compress`。
-
-完成！**引擎层、路由层、队列层完全不需要修改**。这就是插件化架构的威力。
-
----
-
-## 七、关键设计决策
-
-### 1. 为什么用 asyncio.Queue 而不是 Redis？
-- 当前是单机部署，内存队列开销最小。
-- `QueueManager` 已抽象，未来切换 Redis 只需替换实现。
-
-### 2. 为什么用状态机而不是 if/else？
-- 状态转换规则集中管理，避免业务代码中散落 `if status == ...`。
-- 添加新状态只需修改状态机配置，不影响已有代码。
-
-### 3. 为什么用适配器而不是让引擎直接依赖 Task？
-- 引擎（`fastapi_async_lib`）要能复用到其他项目。
-- 如果引擎直接 `import app.models.Task`，就无法剥离。
-- 适配器让业务模型与引擎协议彻底分离。
-
-### 4. 为什么用协作式取消而不是强杀 Worker？
-- Python 的 asyncio 无法安全强杀协程（会泄漏资源）。
-- 业务执行器在关键检查点主动检查 `task.status == cancelled`，自行清理退出。
-- 这是业界标准做法。
-
-### 5. 为什么前端用 Nginx 而不是 Vite Preview？
-- Nginx 是生产级静态文件服务器。
-- 支持 SPA 路由重定向、缓存控制、Gzip。
-- Vite Preview 仅用于开发调试。
-
----
-
-## 八、可复用资产清单
-
-如果要在新项目中使用本引擎，只需复制：
-
-- `backend/fastapi_async_lib/`（整个目录）
-- 编写新的 `Adapter` 和 `Plugin`
-- 参考 `app/core/engine.py` 进行依赖注入
-
-`fastapi_async_lib` 不依赖任何第三方业务代码，可独立运行。
-
----
-
-## 九、测试策略
-
-### 后端测试（pytest）
-
-| 文件 | 类型 | 覆盖 |
-| :--- | :--- | :--- |
-| `test_state_machine.py` | 单元 | 状态机转换合法性 |
-| `test_registry.py` | 单元 | 注册表增删查 |
-| `test_task_adapter.py` | 单元 | 适配器属性映射 |
-| `test_data_layer.py` | 单元 | 数据层 CRUD |
-| `test_api.py` | 集成 | 完整任务生命周期 + 取消 |
-
-> 以下命令默认在容器内执行；若在宿主机直接执行，请先安装 uv、Node、npm。
-
-运行：`cd backend && uv run pytest tests/ -v`
-
-### 前端测试（Vitest + RTL）
-
-| 文件 | 覆盖 |
-| :--- | :--- |
-| `App.test.tsx` | 根组件：轮询、状态管理 |
-| `TaskForm.test.tsx` | 表单：上传、提交、切换 |
-| `TaskItem.test.tsx` | 单条任务渲染 |
-| `TaskList.test.tsx` | 列表渲染与空状态 |
-| `ProgressCard.test.tsx` | 进度卡片 |
-| `CancelTaskButton.test.tsx` | 取消弹窗交互 |
-
-运行：`cd frontend && npm run test`
-
----
-
-## 十、未来演进方向
-
-| 方向 | 改动 |
-| :--- | :--- |
-| 换成 PostgreSQL | 修改 `DATABASE_URL`；`CheckConstraint` 语法兼容 |
-| 换 Redis 队列 | 重写 `QueueManager`，保持接口一致 |
-| 分布式 Worker | `fastapi_async_lib` 可独立部署到多台机器 |
-| 对象存储 | `upload`/`output` 替换为 S3/MinIO SDK |
-| 认证鉴权 | 路由层加 `Depends(get_current_user)` |
-| 前端 SSR | 替换 Vite 为 Next.js |
+旧版这份文档里关于 async worker 的细节（`Worker` / `WorkerPool` / `StateMachine`）仍在
+`backend/fastapi_async_lib/engine/` 可读；本文只讲现在的系统。
