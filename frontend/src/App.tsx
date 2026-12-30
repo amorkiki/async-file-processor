@@ -26,6 +26,11 @@ export default function App() {
     }
   }
 
+  const handleLogout = () => {
+    localStorage.removeItem(TOKEN_KEY)
+    setToken(null)
+  }
+
   useEffect(() => {
     const onExpired = () => setToken(null)
     window.addEventListener("auth:expired", onExpired)
@@ -33,6 +38,6 @@ export default function App() {
   }, [])
 
   if (!token) return <LoginForm onSubmit={handleLogin} loading={loginLoading} />
-  else return <Dashboard />
-
+  else return <Dashboard onLogout={handleLogout} />
 }
+

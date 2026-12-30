@@ -3,8 +3,9 @@ import shutil
 import logging
 import asyncio
 import json
+from pathlib import Path
 from fastapi import APIRouter, Depends, File, UploadFile, Header
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, FileResponse
 from sqlmodel import Session, select, func
 from sqlalchemy.exc import IntegrityError
 from uuid import UUID, uuid4
@@ -322,6 +323,19 @@ async def check_idem_key(
             return {"task_id": exist.id}
     else:
         return None
+
+
+@router.get("/{task_id}/result")
+async def download_result(
+    task_id: str, user=Depends(get_current_user), db: Session = Depends(get_session)
+):
+    task = db.get(Task, task_id)  # RLS + tenant → 别人的 task 查不到 → 404
+    if task.status != TaskStatus.done or not task.result_path:
+        raise AppError(404, code=ErrorCode.CONFLICT, message="结果文件不存在")
+    result = Path(task.result_path)
+    if not result.is_file():
+        raise AppError(404, code=ErrorCode.CONFLICT, message="结果文件不存在")
+    return FileResponse(result, filename=result.name, media_type="application/json")
 
 
 async def check_rate_limit(

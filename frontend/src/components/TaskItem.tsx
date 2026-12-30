@@ -1,5 +1,8 @@
-import { File } from "lucide-react";
+import { useState } from "react";
+import { File, Download } from "lucide-react";
 import type { VariantProps } from "class-variance-authority"
+import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 import { Progress } from '@/components/ui/progress';
 import { Badge, badgeVariants } from '@/components/ui/badge';
 import CancelTaskButton from "@/components/CancelTaskButton"
@@ -9,6 +12,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import type { TaskOut, TaskStatus } from "@/api/schema"
+import { client } from "@/api/client";
 
 interface TaskItemProps {
   task: TaskOut
@@ -31,7 +35,25 @@ function TaskItem({ task, onCancel, cancellingIds }: TaskItemProps) {
   const config = statusConfig[status] || statusConfig.pending;
   const isActive = status === 'pending' || status === 'running';
   const cancelling = cancellingIds.has(task.id)
+  const [downloading, setDownloading] = useState(false);
 
+
+  const handleDownload = async () => {
+    setDownloading(true);
+    try {
+      const res = await client.get(`/tasks/${id}/result`, { responseType: "blob" });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(source_name || id).replace(/\.[^.]+$/, "")}_result.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error("下载失败");
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   return (
     <div className="border rounded-lg p-4 space-y-3 hover:bg-muted/30 transition-colors">
@@ -78,7 +100,6 @@ function TaskItem({ task, onCancel, cancellingIds }: TaskItemProps) {
         <p className="text-xs text-muted-foreground truncate">
           {cancelling ? '正在取消任务…' : message}
         </p>
-
       )}
 
       {/* 第四行：取消按钮（仅活跃任务） */}
@@ -91,6 +112,13 @@ function TaskItem({ task, onCancel, cancellingIds }: TaskItemProps) {
             canCancel={isActive}
             size="sm"
           />
+        </div>
+      )}
+      {status === 'done' && (
+        <div className="flex justify-end pt-1 border-t border-border/50">
+          <Button size="sm" variant="outline" onClick={handleDownload} disabled={downloading}>
+            <Download size={14} className="mr-1" /> {downloading ? '下载中…' : '下载结果'}
+          </Button>
         </div>
       )}
     </div>

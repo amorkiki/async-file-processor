@@ -4,12 +4,13 @@ import { createTask, fetchTasks } from "@/api/tasks"
 import { subscribeTaskEvents, type TaskEvent } from "@/api/events"
 import { Toaster, toast } from 'sonner';
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { Button } from "@/components/ui/button"
 import TaskForm from "@/components/TaskForm"
 import ProgressCard from "@/components/ProgressCard"
 import TaskList from "@/components/TaskList"
 
 
-export default function Dashboard() {
+export default function Dashboard({ onLogout }: { onLogout: () => void }) {
   const [tasks, setTasks] = useState<TaskOut[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [cancellingIds, setCancellingIds] = useState<Set<string>>(new Set())
@@ -107,9 +108,11 @@ export default function Dashboard() {
             <ProgressCard activeTask={activeTask} onCancel={handleCancel} cancellingIds={cancellingIds}></ProgressCard>
             <TaskList tasks={tasks} onCancel={handleCancel} cancellingIds={cancellingIds}></TaskList>
           </main>
+          <div className="mt-10">
+            <Button variant="outline" size="sm" onClick={onLogout}>退出登录</Button>
+          </div>
         </div>
       </TooltipProvider>
     </>
-
   )
 }

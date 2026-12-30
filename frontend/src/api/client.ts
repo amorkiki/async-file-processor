@@ -1,7 +1,7 @@
 import axios from "axios";
 
 export const TOKEN_KEY = "token";
-export const BASE_URL = "http://127.0.0.1:8000";
+export const BASE_URL = "/api";
 
 // 创建 axios 实例，统一配置
 export const client = axios.create({
