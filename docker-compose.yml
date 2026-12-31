@@ -5,6 +5,8 @@ x-app-env: &app-env
   QUEUE_BACKEND: ${QUEUE_BACKEND:?QUEUE_BACKEND is required}
   JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
   WORKER_COUNT: 3
+  RATE_LIMIT_RATE: ${RATE_LIMIT_RATE:-1}
+  RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-10}
 
 services:
   db:
