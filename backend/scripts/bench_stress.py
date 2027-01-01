@@ -1,117 +1,107 @@
-# 一体化验证：并发压测 + 取消 + 错误格式
+#!/usr/bin/env python3
+"""提交端压测（M10 重写版 · 只用标准库）。
+
+走真实入口（nginx 的 /api），带 JWT。量的是「提交请求」的状态码与延迟
+（不是任务执行时间）。
+
+用法（仓库根）：
+    python3 backend/scripts/bench_stress.py --n 30 --c 30
+    python3 backend/scripts/bench_stress.py --n 200 --c 50
+
+默认：base=http://localhost:8080/api（或 BENCH_BASE / --base）
+      email=demo@example.com / Passw0rd!
+      type=archive params={"source":"mock"}
+
+注意：
+    - 默认限流 1/s burst 10 → n > 10 会看到 429 rate_limited（设计如此）
+    - 429 queue_full → 背压（QUEUE_MAX_LENGTH）
+    - 只测提交；要看任务吞吐看 Grafana（task_finished_total）
+"""
+import argparse
 import json
+import os
 import time
-import urllib.request
 import urllib.error
-from pathlib import Path
-
-BASE = "http://127.0.0.1:8000"
-OUTPUT_DIR = Path("output")
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 
-def post_task(task_type: str, params: dict) -> str:
-    body = json.dumps({"type": task_type, "params": params}).encode()
+def _request(url, body=None, token=None, timeout=30):
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {"content-type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(
-        f"{BASE}/tasks/",
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
+        url, data=data, headers=headers, method="POST" if data is not None else "GET"
     )
-    with urllib.request.urlopen(req) as resp:
-        return json.load(resp)["task_id"]
-
-
-def get_task(task_id: str) -> dict:
-    with urllib.request.urlopen(f"{BASE}/tasks/{task_id}") as resp:
-        return json.load(resp)
-
-
-def delete_task(task_id: str) -> tuple[int, dict]:
-    req = urllib.request.Request(f"{BASE}/tasks/{task_id}", method="DELETE")
+    t0 = time.perf_counter()
     try:
-        with urllib.request.urlopen(req) as resp:
-            return resp.status, json.load(resp)
-    except urllib.error.HTTPError as e:  # 409/404 也要能读到错误体
-        return e.code, json.load(e)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, time.perf_counter() - t0, resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, time.perf_counter() - t0, exc.read()
 
 
-def check(name: str, ok: bool, detail: str = ""):
-    print(f"  {'✅' if ok else '❌'} {name}  {detail}")
+def login(base, email, password):
+    st, _, raw = _request(
+        f"{base}/auth/login", body={"email": email, "password": password}
+    )
+    if st != 200:
+        raise SystemExit(f"login failed: HTTP {st} {raw[:200]!r}")
+    return json.loads(raw)["access_token"]
 
 
-# ========== 1. 并发压测：8 个任务同时提交 ==========
-print("== 1. 并发压测 ==")
-ids = []
-for i in range(8):
-    if i % 2 == 0:
-        ids.append(post_task("download", {"url": f"https://example.com/f{i}.bin"}))
-    else:
-        ids.append(post_task("process", {"text": f"text-{i}"}))
-print(f"  已提交{len(ids)} 个：", [i[:8] for i in ids])
-
-t0 = time.time()
-settled = False
-while time.time() - t0 < 15:
-    states = [get_task(i)["status"] for i in ids]
-    n = sum(s in ("done", "failed") for s in states)
-    print(f"  {time.time()-t0:>4.1f}s  完成 {n}/8  " + " ".join(s[:1] for s in states))
-    if n == 8:
-        settled = True
-        break
-    time.sleep(0.3)
-
-check("8 个任务全部 settle（不崩、不卡）", settled)
-check(
-    "所有成功任务产出文件",
-    all((OUTPUT_DIR / f"{i}.txt").exists() for i in ids),
-    f"output/ 应有 {len(ids)} 个文件",
-)
+def percentile(sorted_vals, p):
+    if not sorted_vals:
+        return 0.0
+    idx = min(int(round((p / 100.0) * (len(sorted_vals) - 1))), len(sorted_vals) - 1)
+    return sorted_vals[idx]
 
 
-# ========== 2. 取消验证 ==========
-print("\n== 2. 取消验证 ==")
-# tid = post_task("download", {"url": "https://example.com/slow.bin"})
-tid = post_task("process", {"text": "xiao-bao"})
-time.sleep(0.2)
-st, body = delete_task(tid)
-print(f"  DELETE running/pending 任务 → {st} {body}")
-for _ in range(15):
-    t = get_task(tid)
-    if t["status"] == "cancelled":
-        break
-    time.sleep(0.3)
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", default=os.environ.get("BENCH_BASE", "http://localhost:8080/api"))
+    ap.add_argument("--email", default="demo@example.com")
+    ap.add_argument("--password", default="Passw0rd!")
+    ap.add_argument("--n", type=int, default=30)
+    ap.add_argument("--c", type=int, default=10)
+    ap.add_argument("--type", default="archive")
+    ap.add_argument("--params", default='{"source":"mock"}')
+    args = ap.parse_args()
+    base = args.base.rstrip("/")
+    body = {"type": args.type, "params": json.loads(args.params)}
 
-check("取消后最终状态为 cancelled", t["status"] == "cancelled", f"实际 {t['status']}")
-check("取消的任务没有产出文件", not (OUTPUT_DIR / f"{tid}.txt").exists())
+    token = login(base, args.email, args.password)
+
+    def one(_):
+        return _request(f"{base}/tasks/", body=body, token=token)
+
+    counts = {}
+    lat = []
+    first_err_body = None
+    with ThreadPoolExecutor(max_workers=args.c) as ex:
+        for st, elapsed, raw in ex.map(one, range(args.n)):
+            counts[st] = counts.get(st, 0) + 1
+            if 200 <= st < 300:
+                lat.append(elapsed * 1000.0)
+            elif first_err_body is None:
+                first_err_body = raw[:200]
+
+    lat.sort()
+    print(f"n={args.n} c={args.c} type={args.type} base={base}")
+    for st in sorted(counts):
+        print(f"  HTTP {st}: {counts[st]}")
+    if lat:
+        print(
+            "  2xx latency ms: "
+            f"mean={sum(lat)/len(lat):.1f} "
+            f"p50={percentile(lat, 50):.1f} p95={percentile(lat, 95):.1f} "
+            f"max={lat[-1]:.1f}"
+        )
+    if first_err_body is not None:
+        print(f"  first non-2xx body: {first_err_body!r}")
+    print("  429 rate_limited = 限流（RATE_LIMIT_*）; 429 queue_full = 背压（QUEUE_MAX_LENGTH）")
 
 
-# 2b: 取消已完成任务 → 409
-tid2 = post_task("process", {"text": "quick"})
-while get_task(tid2)["status"] not in ("done", "failed"):
-    time.sleep(0.2)
-st2, body2 = delete_task(tid2)
-check("取消 done 任务 → 409", st2 == 409, f"实际 {st2} {body2}")
-check("409 是统一错误格式", "code" in body2 and "message" in body2, str(body2))
-
-# 2c: 取消不存在任务 → 404
-st3, body3 = delete_task("00000000-0000-0000-0000-000000000000")
-check("取消不存在任务 → 404", st3 == 404, f"实际 {st3} {body3}")
-check("404 是统一错误格式", "code" in body3 and "message" in body3, str(body3))
-
-
-# 2d: 取消 running 的 process 任务（覆盖 process 类型的取消路径）
-tid4 = post_task("process", {"text": "slow-process"})
-time.sleep(0.2)  # 让它进到「读取」阶段
-st4, body4 = delete_task(tid4)
-print(f"  DELETE running process 任务 → {st4} {body4}")
-for _ in range(15):
-    t4 = get_task(tid4)
-    if t4["status"] == "cancelled":
-        break
-    time.sleep(0.3)
-check(
-    "取消的 process 任务最终为 cancelled",
-    t4["status"] == "cancelled",
-    f"实际 {t4['status']}",
-)
-check("取消的 process 任务没有产出文件", not (OUTPUT_DIR / f"{tid4}.txt").exists())
+if __name__ == "__main__":
+    main()
